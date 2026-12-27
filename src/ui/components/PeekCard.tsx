@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { playCardPeek } from '../../audio/soundEngine';
 import { ROLES } from '../../engine/roles';
 import type { Player } from '../../engine/types';
 import { RoleCrest, SwipeUpIcon } from '../icons/Icons';
@@ -6,15 +7,17 @@ import { RoleCrest, SwipeUpIcon } from '../icons/Icons';
 interface PeekCardProps {
   player: Player;
   teammates: Player[];
+  loverPartner?: Player | null;
   onPeeked: () => void;
 }
 
-const MAX_DRAG = 260;
+const MAX_DRAG = 352;
 const PEEK_THRESHOLD = 90;
 
 export const PeekCard: React.FC<PeekCardProps> = ({
   player,
   teammates,
+  loverPartner,
   onPeeked,
 }) => {
   const [offsetY, setOffsetY] = useState(0);
@@ -27,6 +30,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
   const markPeeked = () => {
     if (!notifiedRef.current) {
       notifiedRef.current = true;
+      playCardPeek();
       onPeeked();
     }
   };
@@ -39,7 +43,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging || startYRef.current === null) return;
-    const delta = startYRef.current - e.clientY; // positive when dragging up
+    const delta = startYRef.current - e.clientY;
     const clamped = Math.max(0, Math.min(MAX_DRAG, delta));
     setOffsetY(clamped);
     if (clamped >= PEEK_THRESHOLD) {
@@ -67,36 +71,35 @@ export const PeekCard: React.FC<PeekCardProps> = ({
   return (
     <div className="stack-sm" style={{ alignItems: 'center' }}>
       <div className="peek-stage">
-        {/* Revealed role layer underneath */}
         <div className="peek-under">
           <div
             className="role-crest-box"
             style={{
-              width: 64,
-              height: 64,
+              width: 52,
+              height: 52,
               borderColor: 'var(--brass-border)',
               backgroundColor: 'var(--brass-soft)',
             }}
           >
-            <RoleCrest role={player.role} size={32} />
+            <RoleCrest role={player.role} size={26} />
           </div>
 
           <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
 
-          <h2 className="heading-xl" style={{ fontSize: 26 }}>
+          <h2 className="heading-xl" style={{ fontSize: 24 }}>
             {role.name}
           </h2>
 
-          <p className="text-secondary" style={{ margin: 0, fontSize: 15 }}>
+          <p className="text-secondary" style={{ margin: 0, fontSize: 14, lineHeight: 1.6 }}>
             {role.fullDesc}
           </p>
 
           {teammates.length > 0 && (
             <div
               className="surface-card accent-tint"
-              style={{ width: '100%', padding: '10px 12px', marginTop: 4 }}
+              style={{ width: '100%', padding: '8px 12px', marginTop: 2 }}
             >
-              <div className="text-muted" style={{ color: '#e46b6b', marginBottom: 4 }}>
+              <div className="text-muted" style={{ color: '#e46b6b', marginBottom: 2 }}>
                 فريقك في المافيا
               </div>
               <div style={{ fontSize: 14, color: 'var(--text-primary)' }}>
@@ -109,9 +112,22 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               </div>
             </div>
           )}
+
+          {loverPartner && (
+            <div
+              className="surface-card brass-tint"
+              style={{ width: '100%', padding: '8px 12px', marginTop: 2 }}
+            >
+              <div className="text-muted" style={{ color: 'var(--brass)', marginBottom: 2 }}>
+                شريكك (العاشق)
+              </div>
+              <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
+                <bdi>{loverPartner.name}</bdi>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Draggable cardstock cover */}
         <div
           className="peek-cover"
           onPointerDown={handlePointerDown}
@@ -125,7 +141,6 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
           }}
         >
-          {/* Original geometric cardstock corner marks */}
           <div className="row-between" style={{ width: '100%', color: 'var(--brass)', opacity: 0.7 }}>
             <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
               {player.seatNumber}
@@ -135,7 +150,6 @@ export const PeekCard: React.FC<PeekCardProps> = ({
             </span>
           </div>
 
-          {/* Center geometric emblem */}
           <div
             style={{
               display: 'flex',
@@ -210,7 +224,6 @@ export const PeekCard: React.FC<PeekCardProps> = ({
         </div>
       </div>
 
-      {/* Accessible hold-to-peek alternative */}
       <button
         type="button"
         className="btn btn-ghost"

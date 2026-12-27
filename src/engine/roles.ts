@@ -23,6 +23,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: false,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد استهدافه هذه الليلة',
+    moderatorScript: 'تغمض المدينة عينيها. يستيقظ أفراد المافيا ويشيرون بصمت إلى ضحيتهم لهذه الليلة.',
   },
   doctor: {
     id: 'doctor',
@@ -35,6 +36,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد حمايته هذه الليلة',
+    moderatorScript: 'يستيقظ الطبيب الآن ويشير إلى اللاعب الذي يريد حمايته هذه الليلة.',
   },
   detective: {
     id: 'detective',
@@ -47,6 +49,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد التحقيق في هويته',
+    moderatorScript: 'يستيقظ المحقق ويشير إلى لاعب للتحقيق في هويته، ثم يخبره الراوي بالإشارة إن كان مافيا أم بريئاً.',
   },
   bodyguard: {
     id: 'bodyguard',
@@ -59,6 +62,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد حراسته هذه الليلة',
+    moderatorScript: 'يستيقظ الحارس ويشير إلى اللاعب الذي سيحرسه هذه الليلة.',
   },
   hunter: {
     id: 'hunter',
@@ -71,6 +75,29 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: false,
   },
+  mayor: {
+    id: 'mayor',
+    name: 'العمدة',
+    team: 'citizens',
+    teamLabel: 'فريق المواطنين',
+    shortDesc: 'صوته في النهار يُحسب بصوتين',
+    fullDesc:
+      'أنت عمدة المدينة. لا تملك قدرة ليلية، لكن صوتك في التصويت النهاري السري يساوي صوتين لترجيح كفة المواطنين.',
+    isSpecial: true,
+    hasNightAction: false,
+  },
+  lovers: {
+    id: 'lovers',
+    name: 'العاشقان',
+    team: 'citizens',
+    teamLabel: 'فريق المواطنين',
+    shortDesc: 'يربط لاعبين ويخرجان معاً',
+    fullDesc:
+      'أنت مرتبط بشريكك في الجلسة وتعرف اسمه. إذا أُقصي أحدكما ليلاً أو نهاراً يخرج الآخر معه فوراً. يتطلب هذا الدور مقعدين.',
+    isSpecial: true,
+    hasNightAction: false,
+    seatsRequired: 2,
+  },
   godfather: {
     id: 'godfather',
     name: 'العراب',
@@ -82,6 +109,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد استهدافه هذه الليلة',
+    moderatorScript: 'يشارك العراب مع المافيا في اختيار الضحية، ويظهر بريئاً إذا فحصه المحقق.',
   },
   spy: {
     id: 'spy',
@@ -94,6 +122,20 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر قدرتك لهذه الليلة: القتل أو التجسس',
+    moderatorScript: 'يستيقظ الجاسوس ليختار إما المشاركة في القتل أو التجسس على لاعب لمعرفة دوره الحقيقي.',
+  },
+  silencer: {
+    id: 'silencer',
+    name: 'المُعطّل',
+    team: 'mafia',
+    teamLabel: 'فريق المافيا',
+    shortDesc: 'يعطّل قدرة لاعب واحد ليلاً',
+    fullDesc:
+      'أنت من فريق المافيا. في كل ليلة تختار لاعباً لتعطيل قدرته الليلية (مثل حماية الطبيب أو حراسة الحارس أو فحص المحقق) في تلك الليلة.',
+    isSpecial: true,
+    hasNightAction: true,
+    nightPrompt: 'اختر اللاعب الذي تريد تعطيل قدرته هذه الليلة',
+    moderatorScript: 'يستيقظ المُعطّل ويشير إلى اللاعب الذي يريد تعطيل قدرته الليلية هذه الليلة.',
   },
   jester: {
     id: 'jester',
@@ -117,6 +159,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تراهن على إقصائه بالتصويت',
+    moderatorScript: 'في الليلة الأولى فقط، يستيقظ المراهن ويشير إلى اللاعب الذي يراهن على إقصائه بالتصويت.',
   },
 };
 
@@ -124,9 +167,12 @@ export const SPECIAL_ROLE_ORDER: SpecialRoleId[] = [
   'doctor',
   'detective',
   'bodyguard',
+  'hunter',
+  'mayor',
+  'lovers',
   'godfather',
   'spy',
-  'hunter',
+  'silencer',
   'jester',
   'gambler',
 ];

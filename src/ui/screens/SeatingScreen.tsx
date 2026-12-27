@@ -32,7 +32,7 @@ export const SeatingScreen: React.FC<SeatingScreenProps> = ({
           </p>
         </div>
 
-        <div style={{ marginBlock: 'auto', paddingBlock: 12 }}>
+        <div style={{ marginBlock: 'auto', paddingBlock: 12, width: '100%' }}>
           <SeatingRing players={players} />
         </div>
 

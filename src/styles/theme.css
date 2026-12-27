@@ -45,6 +45,29 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Optional quiet dark themes (keep graphite neutral ramp, shift accent cleanly) */
+[data-theme='midnight'] {
+  --bg-base: #0b0d12;
+  --bg-surface: #12151e;
+  --bg-elevated: #191e2b;
+  --bg-active: #22293a;
+  --accent: #3b6fd8;
+  --accent-hover: #3260bf;
+  --accent-soft: rgba(59, 111, 216, 0.16);
+  --accent-border: rgba(59, 111, 216, 0.4);
+}
+
+[data-theme='emerald'] {
+  --bg-base: #0b0f0d;
+  --bg-surface: #121815;
+  --bg-elevated: #19221d;
+  --bg-active: #222e28;
+  --accent: #2f8f63;
+  --accent-hover: #277a54;
+  --accent-soft: rgba(47, 143, 99, 0.16);
+  --accent-border: rgba(47, 143, 99, 0.4);
+}
+
 *,
 *::before,
 *::after {
@@ -56,7 +79,11 @@ html,
 body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
   min-height: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
   background-color: var(--bg-base);
   color: var(--text-primary);
   font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -64,7 +91,15 @@ body {
   line-height: 1.65;
   letter-spacing: 0;
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
+  touch-action: pan-y;
+}
+
+#root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 button,
@@ -95,11 +130,14 @@ input:focus-visible {
 
 /* App Shell */
 .app-shell {
-  min-height: 100dvh;
+  width: 100%;
   max-width: 480px;
+  min-height: 100dvh;
   margin-inline: auto;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
+  overflow-x: clip;
   padding-top: var(--safe-top);
   padding-bottom: var(--safe-bottom);
   background-color: var(--bg-base);
@@ -107,9 +145,11 @@ input:focus-visible {
 
 .screen {
   flex: 1;
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  padding-inline: 20px;
+  padding-inline: 16px;
   padding-bottom: 24px;
   gap: 20px;
   animation: screenEnter var(--dur-base) var(--ease) both;
@@ -550,6 +590,8 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
+  min-width: 0;
 }
 
 .seat-badge {
@@ -569,9 +611,11 @@ input:focus-visible {
 }
 
 .text-input {
-  flex: 1;
+  flex: 1 1 0%;
+  width: 100%;
+  min-width: 0;
   height: 48px;
-  padding-inline: 16px;
+  padding-inline: 14px;
   border-radius: var(--radius-control);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -695,7 +739,7 @@ input:focus-visible {
   position: relative;
   width: 100%;
   max-width: 340px;
-  height: 416px;
+  height: 432px;
   margin-inline: auto;
   border-radius: 20px;
   overflow: hidden;
@@ -712,9 +756,9 @@ input:focus-visible {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  padding: 24px 20px;
+  padding: 20px 18px;
   text-align: center;
-  gap: 12px;
+  gap: 8px;
   background-color: var(--bg-elevated);
 }
 
@@ -747,8 +791,9 @@ input:focus-visible {
 /* Seating Ring */
 .seating-ring-wrap {
   position: relative;
-  width: 320px;
-  height: 320px;
+  width: 100%;
+  max-width: 304px;
+  aspect-ratio: 1 / 1;
   margin-inline: auto;
 }
 

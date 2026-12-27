@@ -7,12 +7,19 @@ export type RoleId =
   | 'detective'
   | 'bodyguard'
   | 'hunter'
+  | 'mayor'
+  | 'lovers'
   | 'godfather'
   | 'spy'
+  | 'silencer'
   | 'jester'
   | 'gambler';
 
 export type SpecialRoleId = Exclude<RoleId, 'citizen' | 'mafia'>;
+
+export type NightMode = 'pass' | 'moderator';
+export type VotingMode = 'secret' | 'quick';
+export type AppThemeId = 'crimson' | 'midnight' | 'emerald';
 
 export interface RoleDefinition {
   id: RoleId;
@@ -23,7 +30,9 @@ export interface RoleDefinition {
   fullDesc: string;
   isSpecial: boolean;
   hasNightAction: boolean;
+  seatsRequired?: number; // default 1, lovers = 2
   nightPrompt?: string;
+  moderatorScript?: string;
 }
 
 export interface GameSettings {
@@ -33,7 +42,10 @@ export interface GameSettings {
   specialRoles: Record<SpecialRoleId, boolean>;
   revealEliminatedRole: boolean;
   showVotes: boolean;
+  preventConsecutiveDoctorSave: boolean;
   discussionSeconds: number; // 0 = without timer
+  nightMode: NightMode;
+  votingMode: VotingMode;
 }
 
 export interface Player {
@@ -43,16 +55,23 @@ export interface Player {
   role: RoleId;
   alive: boolean;
   eliminatedRound?: number;
-  eliminatedReason?: 'night_kill' | 'bodyguard_sacrifice' | 'day_vote' | 'hunter_revenge';
+  eliminatedReason?:
+    | 'night_kill'
+    | 'bodyguard_sacrifice'
+    | 'day_vote'
+    | 'hunter_revenge'
+    | 'lover_heartbreak';
   gamblerTargetId?: string;
+  loverPartnerId?: string;
 }
 
 export type SpyNightChoice = 'kill' | 'spy';
 
 export interface NightActionState {
-  mafiaTargets: string[]; // up to killsPerNight unique alive non-mafia player ids
+  mafiaTargets: string[];
   spyChoice?: SpyNightChoice;
   spyTargetId?: string;
+  silencerTargetId?: string;
   doctorTargetId?: string;
   bodyguardTargetId?: string;
   detectiveTargetId?: string;
@@ -62,13 +81,17 @@ export interface NightOutcome {
   round: number;
   killedPlayerIds: string[];
   sacrificedBodyguardId?: string;
+  heartbrokenLoverIds: string[];
   savedCount: number;
+  silencedPlayerId?: string;
   summaryLines: string[];
+  timelineEvents: string[];
 }
 
 export interface VoteRecord {
   voterId: string;
   targetId: string | null; // null = skip vote
+  weight: number; // 1 normally, 2 for Mayor
 }
 
 export interface DayVoteOutcome {
@@ -77,16 +100,16 @@ export interface DayVoteOutcome {
   tally: Record<string, number>;
   skipCount: number;
   eliminatedPlayerId: string | null;
+  heartbrokenLoverIds: string[];
   wasTie: boolean;
+  wasQuickVote: boolean;
   hunterRevengePending: boolean;
+  timelineEvents: string[];
 }
 
 export interface RoundLog {
   round: number;
-  nightKilledIds: string[];
-  sacrificedBodyguardId?: string;
-  dayEliminatedId: string | null;
-  hunterRevengeTargetId?: string;
+  events: string[];
 }
 
 export interface WinnerInfo {
@@ -94,6 +117,12 @@ export interface WinnerInfo {
   title: string;
   reason: string;
   winnerPlayerIds: string[];
+}
+
+export interface SavedPlayerGroup {
+  id: string;
+  name: string;
+  names: string[];
 }
 
 export type GamePhase =
@@ -115,8 +144,9 @@ export interface GameState {
   round: number;
   settings: GameSettings;
   players: Player[];
-  currentTurnIndex: number; // index into alive players or all players during reveal
+  currentTurnIndex: number;
   nightActions: NightActionState;
+  lastDoctorTargetId: string | null;
   lastNightOutcome: NightOutcome | null;
   dayVotes: VoteRecord[];
   lastVoteOutcome: DayVoteOutcome | null;

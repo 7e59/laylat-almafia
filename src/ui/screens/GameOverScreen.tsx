@@ -1,6 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { playConfirm, playVictory } from '../../audio/soundEngine';
+import { APP_CONFIG } from '../../config/app';
 import { ROLES } from '../../engine/roles';
-import type { Player, WinnerInfo } from '../../engine/types';
+import type { Player, RoundLog, WinnerInfo } from '../../engine/types';
+import type { ScoreboardMap } from '../../storage/persistence';
 import { TopBar } from '../components/TopBar';
 import { RoleCrest, SkullIcon, TrophyIcon } from '../icons/Icons';
 
@@ -8,6 +11,9 @@ interface GameOverScreenProps {
   winner: WinnerInfo;
   players: Player[];
   roundsPlayed: number;
+  history: RoundLog[];
+  scoreboard: ScoreboardMap;
+  onResetScoreboard: () => void;
   onPlayAgainSameNames: () => void;
   onEditSettings: () => void;
 }
@@ -16,15 +22,72 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
   winner,
   players,
   roundsPlayed,
+  history,
+  scoreboard,
+  onResetScoreboard,
   onPlayAgainSameNames,
   onEditSettings,
 }) => {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    playVictory();
+  }, [winner.title]);
+
+  const handleCopySummary = async () => {
+    const lines: string[] = [
+      `${APP_CONFIG.name} — ${winner.title}`,
+      winner.reason,
+      `عدد الجولات: ${roundsPlayed}`,
+      '',
+      'الأدوار:',
+      ...players.map(
+        (p) =>
+          `- ${p.name}: ${ROLES[p.role].name} (${p.alive ? 'حي' : `أُقصي جولة ${p.eliminatedRound ?? 1}`})`
+      ),
+    ];
+    if (history.length > 0) {
+      lines.push('', 'ملخص الأحداث:');
+      for (const h of history) {
+        lines.push(`الجولة ${h.round}:`);
+        for (const ev of h.events) {
+          lines.push(`• ${ev}`);
+        }
+      }
+    }
+    const text = lines.join('\n');
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      playConfirm();
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
   const bannerClass =
     winner.type === 'mafia'
       ? 'accent-tint'
       : winner.type === 'citizens'
       ? 'success-tint'
       : 'brass-tint';
+
+  const rankedScores = Object.entries(scoreboard)
+    .filter(([, wins]) => wins > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
 
   return (
     <>
@@ -41,11 +104,10 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           <p className="text-secondary" style={{ margin: 0 }}>
             {winner.reason}
           </p>
-          <span className="text-muted tabular">
-            عدد الجولات: {roundsPlayed}
-          </span>
+          <span className="text-muted tabular">عدد الجولات: {roundsPlayed}</span>
         </div>
 
+        {/* Full Role Reveal */}
         <section className="stack-sm">
           <h2 className="section-label">كشف جميع الأدوار</h2>
           <div className="stack-xs">
@@ -74,7 +136,9 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
                         <bdi>{p.name}</bdi>
                       </span>
                       <span className="text-muted">
-                        {p.alive ? 'على قيد الحياة' : `أُقصي في الجولة ${p.eliminatedRound ?? 1}`}
+                        {p.alive
+                          ? 'على قيد الحياة'
+                          : `أُقصي في الجولة ${p.eliminatedRound ?? 1}`}
                       </span>
                     </div>
                   </div>
@@ -93,6 +157,74 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           </div>
         </section>
 
+        {/* Dramatic Round Timeline */}
+        {history.length > 0 && (
+          <section className="surface-card stack-sm">
+            <h2 className="section-label">ملخص أحداث الجولات</h2>
+            <div className="stack-sm">
+              {history.map((log) => (
+                <div
+                  key={log.round}
+                  className="stack-xs"
+                  style={{
+                    paddingBottom: 10,
+                    borderBottom: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <span
+                    className="text-muted tabular"
+                    style={{ color: 'var(--brass)', fontWeight: 600 }}
+                  >
+                    الجولة {log.round}
+                  </span>
+                  {log.events.map((ev, idx) => (
+                    <span
+                      key={idx}
+                      className="text-secondary"
+                      style={{ fontSize: 14 }}
+                    >
+                      • {ev}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Session Scoreboard */}
+        {rankedScores.length > 0 && (
+          <section className="surface-card stack-sm">
+            <div className="row-between">
+              <h2 className="section-label">لوحة نقاط الجلسة</h2>
+              <button
+                type="button"
+                className="text-muted"
+                onClick={onResetScoreboard}
+              >
+                تصفير النقاط
+              </button>
+            </div>
+            <div className="stack-xs">
+              {rankedScores.map(([name, wins], idx) => (
+                <div key={name} className="row-between" style={{ fontSize: 14 }}>
+                  <div className="row-center">
+                    <span className="seat-badge" style={{ width: 26, height: 26, fontSize: 12 }}>
+                      {idx + 1}
+                    </span>
+                    <span>
+                      <bdi>{name}</bdi>
+                    </span>
+                  </div>
+                  <span className="text-secondary tabular">
+                    {wins} {wins === 1 ? 'فوز' : 'انتصارات'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <div className="screen-footer">
           <button
             type="button"
@@ -104,6 +236,13 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           <button
             type="button"
             className="btn btn-secondary btn-full"
+            onClick={handleCopySummary}
+          >
+            {copied ? 'تم نسخ ملخص الجولة' : 'نسخ ملخص الجولة للمشاركة'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-full"
             onClick={onEditSettings}
           >
             تعديل الإعدادات

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { playAlert, playMorning } from '../../audio/soundEngine';
 import type { NightOutcome, Player } from '../../engine/types';
 import { TopBar } from '../components/TopBar';
 import { CheckIcon, SkullIcon, SunriseIcon } from '../icons/Icons';
@@ -17,6 +18,14 @@ export const NightResultScreen: React.FC<NightResultScreenProps> = ({
   onExit,
 }) => {
   const hasKills = outcome.killedPlayerIds.length > 0;
+
+  useEffect(() => {
+    if (hasKills) {
+      playAlert();
+    } else {
+      playMorning();
+    }
+  }, [hasKills, outcome.round]);
 
   return (
     <>
@@ -58,14 +67,24 @@ export const NightResultScreen: React.FC<NightResultScreenProps> = ({
                 const p = players.find((x) => x.id === id);
                 if (!p) return null;
                 const isSacrifice = id === outcome.sacrificedBodyguardId;
+                const isHeartbreak = outcome.heartbrokenLoverIds.includes(id);
                 return (
                   <div key={id} className="stack-xs" style={{ gap: 4 }}>
                     <div className="heading-lg" style={{ color: '#f08a8a' }}>
-                      تم قتل <bdi>{p.name}</bdi>
+                      {isHeartbreak ? (
+                        <>خرج <bdi>{p.name}</bdi></>
+                      ) : (
+                        <>تم قتل <bdi>{p.name}</bdi></>
+                      )}
                     </div>
                     {isSacrifice && (
                       <span className="text-secondary">
                         ضحّى الحارس بنفسه لحماية أحد اللاعبين
+                      </span>
+                    )}
+                    {isHeartbreak && (
+                      <span className="text-secondary">
+                        خرج حزناً على إقصاء شريكه (العاشقان)
                       </span>
                     )}
                   </div>

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { playConfirm } from '../../audio/soundEngine';
 import {
   getAlivePlayers,
   getMafiaTeammates,
@@ -10,10 +11,11 @@ import type {
   GameSettings,
   NightActionState,
   Player,
+  RoleId,
   SpyNightChoice,
 } from '../../engine/types';
 import { TopBar } from '../components/TopBar';
-import { CheckIcon, MoonIcon, RoleCrest } from '../icons/Icons';
+import { CheckIcon, CloseIcon, EyeIcon, MicIcon, MoonIcon, RoleCrest } from '../icons/Icons';
 
 interface NightPhaseScreenProps {
   round: number;
@@ -21,11 +23,25 @@ interface NightPhaseScreenProps {
   players: Player[];
   currentAliveIndex: number;
   nightActions: NightActionState;
+  lastDoctorTargetId: string | null;
   onCompleteTurn: (
     patch: Partial<NightActionState>,
     gamblerBetTargetId?: string
   ) => void;
+  onCompleteModeratorNight: (
+    actions: NightActionState,
+    gamblerBetTargetId?: string
+  ) => void;
   onExit: () => void;
+}
+
+interface ModeratorStep {
+  id: 'mafia' | 'spy' | 'silencer' | 'doctor' | 'bodyguard' | 'detective' | 'gambler';
+  roleId: RoleId;
+  title: string;
+  script: string;
+  actorNames: string;
+  optional?: boolean;
 }
 
 export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
@@ -34,10 +50,104 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   players,
   currentAliveIndex,
   nightActions,
+  lastDoctorTargetId,
   onCompleteTurn,
+  onCompleteModeratorNight,
   onExit,
 }) => {
   const alivePlayers = getAlivePlayers(players);
+  const nonMafiaAlive = alivePlayers.filter((p) => !isMafiaTeam(p.role));
+  const maxKillsAllowed = Math.min(settings.killsPerNight, nonMafiaAlive.length);
+
+  /* Moderator Mode state */
+  const moderatorSteps = useMemo<ModeratorStep[]>(() => {
+    const steps: ModeratorStep[] = [];
+    const aliveMafia = alivePlayers.filter((p) => isMafiaTeam(p.role));
+    if (aliveMafia.length > 0) {
+      steps.push({
+        id: 'mafia',
+        roleId: 'mafia',
+        title: 'استيقاظ المافيا',
+        script: ROLES.mafia.moderatorScript ?? '',
+        actorNames: aliveMafia.map((p) => p.name).join('، '),
+      });
+    }
+    const spy = alivePlayers.find((p) => p.role === 'spy');
+    if (spy) {
+      steps.push({
+        id: 'spy',
+        roleId: 'spy',
+        title: 'استيقاظ الجاسوس',
+        script: ROLES.spy.moderatorScript ?? '',
+        actorNames: spy.name,
+        optional: true,
+      });
+    }
+    const silencer = alivePlayers.find((p) => p.role === 'silencer');
+    if (silencer) {
+      steps.push({
+        id: 'silencer',
+        roleId: 'silencer',
+        title: 'استيقاظ المُعطّل',
+        script: ROLES.silencer.moderatorScript ?? '',
+        actorNames: silencer.name,
+        optional: true,
+      });
+    }
+    const doctor = alivePlayers.find((p) => p.role === 'doctor');
+    if (doctor) {
+      steps.push({
+        id: 'doctor',
+        roleId: 'doctor',
+        title: 'استيقاظ الطبيب',
+        script: ROLES.doctor.moderatorScript ?? '',
+        actorNames: doctor.name,
+      });
+    }
+    const bodyguard = alivePlayers.find((p) => p.role === 'bodyguard');
+    if (bodyguard) {
+      steps.push({
+        id: 'bodyguard',
+        roleId: 'bodyguard',
+        title: 'استيقاظ الحارس',
+        script: ROLES.bodyguard.moderatorScript ?? '',
+        actorNames: bodyguard.name,
+      });
+    }
+    const detective = alivePlayers.find((p) => p.role === 'detective');
+    if (detective) {
+      steps.push({
+        id: 'detective',
+        roleId: 'detective',
+        title: 'استيقاظ المحقق',
+        script: ROLES.detective.moderatorScript ?? '',
+        actorNames: detective.name,
+      });
+    }
+    const gambler = alivePlayers.find(
+      (p) => p.role === 'gambler' && round === 1 && !p.gamblerTargetId
+    );
+    if (gambler) {
+      steps.push({
+        id: 'gambler',
+        roleId: 'gambler',
+        title: 'استيقاظ المراهن',
+        script: ROLES.gambler.moderatorScript ?? '',
+        actorNames: gambler.name,
+      });
+    }
+    return steps;
+  }, [alivePlayers, round]);
+
+  const [modStepIdx, setModStepIdx] = useState(0);
+  const [modActions, setModActions] = useState<NightActionState>({
+    mafiaTargets: [],
+  });
+  const [modGamblerTarget, setModGamblerTarget] = useState<string | undefined>();
+  const [modDetectiveHint, setModDetectiveHint] = useState<string | null>(null);
+  const [modRolesRefOpen, setModRolesRefOpen] = useState(false);
+
+  /* Pass-and-Play state */
   const currentPlayer = alivePlayers[currentAliveIndex];
   const role = ROLES[currentPlayer.role];
 
@@ -53,6 +163,247 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     isAlert?: boolean;
   } | null>(null);
 
+  /* Moderator Mode Renderer */
+  if (settings.nightMode === 'moderator') {
+    const step = moderatorSteps[modStepIdx];
+    const isLastStep = modStepIdx >= moderatorSteps.length - 1;
+
+    const toggleModMafiaTarget = (id: string) => {
+      setModActions((prev) => {
+        const exists = prev.mafiaTargets.includes(id);
+        let nextTargets: string[];
+        if (exists) {
+          nextTargets = prev.mafiaTargets.filter((x) => x !== id);
+        } else if (maxKillsAllowed === 1) {
+          nextTargets = [id];
+        } else if (prev.mafiaTargets.length >= maxKillsAllowed) {
+          nextTargets = [...prev.mafiaTargets.slice(1), id];
+        } else {
+          nextTargets = [...prev.mafiaTargets, id];
+        }
+        return { ...prev, mafiaTargets: nextTargets };
+      });
+    };
+
+    const advanceModStep = () => {
+      playConfirm();
+      setModDetectiveHint(null);
+      if (isLastStep) {
+        onCompleteModeratorNight(modActions, modGamblerTarget);
+      } else {
+        setModStepIdx((i) => i + 1);
+      }
+    };
+
+    if (!step) {
+      return null;
+    }
+
+    const stepCandidates =
+      step.id === 'mafia'
+        ? nonMafiaAlive
+        : alivePlayers;
+
+    const currentSingleSelection =
+      step.id === 'spy'
+        ? modActions.spyTargetId
+        : step.id === 'silencer'
+        ? modActions.silencerTargetId
+        : step.id === 'doctor'
+        ? modActions.doctorTargetId
+        : step.id === 'bodyguard'
+        ? modActions.bodyguardTargetId
+        : step.id === 'detective'
+        ? modActions.detectiveTargetId
+        : step.id === 'gambler'
+        ? modGamblerTarget
+        : undefined;
+
+    const handleSelectSingleMod = (id: string) => {
+      if (step.id === 'spy') {
+        setModActions((prev) => ({ ...prev, spyChoice: 'spy', spyTargetId: id }));
+        const target = players.find((p) => p.id === id);
+        if (target) {
+          const res = inspectPlayerForSpy(target);
+          setModDetectiveHint(`دور ${target.name} للجاسوس: ${res.roleName} (${res.teamLabel})`);
+        }
+      } else if (step.id === 'silencer') {
+        setModActions((prev) => ({ ...prev, silencerTargetId: id }));
+      } else if (step.id === 'doctor') {
+        setModActions((prev) => ({ ...prev, doctorTargetId: id }));
+      } else if (step.id === 'bodyguard') {
+        setModActions((prev) => ({ ...prev, bodyguardTargetId: id }));
+      } else if (step.id === 'detective') {
+        setModActions((prev) => ({ ...prev, detectiveTargetId: id }));
+        const target = players.find((p) => p.id === id);
+        if (target) {
+          const res = inspectPlayerForDetective(target);
+          setModDetectiveHint(`نتيجة الفحص للراوي: ${target.name} ← ${res.label}`);
+        }
+      } else if (step.id === 'gambler') {
+        setModGamblerTarget(id);
+      }
+    };
+
+    const canAdvance =
+      step.optional ||
+      (step.id === 'mafia'
+        ? modActions.mafiaTargets.length > 0
+        : Boolean(currentSingleSelection));
+
+    return (
+      <>
+        <TopBar
+          startSlot={<span className="text-secondary tabular">الليلة {round}</span>}
+          endSlot={
+            <span className="phase-badge night">
+              <MicIcon size={15} />
+              <span>وضع الراوي</span>
+            </span>
+          }
+          onExit={onExit}
+        />
+
+        <main className="screen" style={{ paddingTop: 16 }}>
+          <div className="surface-card brass-tint stack-xs">
+            <div className="row-between">
+              <div className="row-center">
+                <RoleCrest role={step.roleId} size={20} />
+                <span style={{ fontWeight: 600 }}>{step.title}</span>
+              </div>
+              <span className="text-muted tabular">
+                {modStepIdx + 1} / {moderatorSteps.length}
+              </span>
+            </div>
+            <p className="text-secondary" style={{ margin: 0 }}>
+              {step.script}
+            </p>
+            <div className="row-between">
+              <div className="text-muted">
+                صاحب الدور:{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  <bdi>{step.actorNames}</bdi>
+                </strong>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ minHeight: 32, paddingInline: 10, fontSize: 12 }}
+                onClick={() => setModRolesRefOpen(true)}
+              >
+                <EyeIcon size={14} />
+                <span>مرجع الأدوار</span>
+              </button>
+            </div>
+          </div>
+
+          {modDetectiveHint && (
+            <div className="surface-card elevated" style={{ textAlign: 'center' }}>
+              <span style={{ fontWeight: 600 }}>{modDetectiveHint}</span>
+            </div>
+          )}
+
+          <div className="stack-xs">
+            {stepCandidates.map((p) => {
+              const isSelected =
+                step.id === 'mafia'
+                  ? modActions.mafiaTargets.includes(p.id)
+                  : currentSingleSelection === p.id;
+              const doctorBlocked =
+                step.id === 'doctor' &&
+                settings.preventConsecutiveDoctorSave &&
+                lastDoctorTargetId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={doctorBlocked}
+                  className={`player-row selectable ${isSelected ? 'selected' : ''}`}
+                  style={doctorBlocked ? { opacity: 0.45 } : undefined}
+                  onClick={() =>
+                    step.id === 'mafia'
+                      ? toggleModMafiaTarget(p.id)
+                      : handleSelectSingleMod(p.id)
+                  }
+                >
+                  <span className="player-name">
+                    <bdi>{p.name}</bdi>
+                  </span>
+                  {doctorBlocked ? (
+                    <span className="text-muted">حُمِيَ الليلة الماضية</span>
+                  ) : (
+                    isSelected && <CheckIcon size={18} />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="screen-footer">
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              disabled={!canAdvance}
+              onClick={advanceModStep}
+            >
+              {isLastStep ? 'إنهاء الليلة وإعلان النتائج' : 'الدور الليلي التالي'}
+            </button>
+          </div>
+        </main>
+
+        {modRolesRefOpen && (
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setModRolesRefOpen(false)}
+          >
+            <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="row-between">
+                <h2 className="heading-lg" style={{ fontSize: 18 }}>
+                  مرجع الأدوار للراوي
+                </h2>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setModRolesRefOpen(false)}
+                  aria-label="إغلاق"
+                >
+                  <CloseIcon size={18} />
+                </button>
+              </div>
+              <div className="stack-xs" style={{ maxHeight: '55dvh', overflowY: 'auto' }}>
+                {players.map((p) => {
+                  const def = ROLES[p.role];
+                  return (
+                    <div
+                      key={p.id}
+                      className={`player-row ${p.alive ? '' : 'dead'}`}
+                      style={{ minHeight: 44 }}
+                    >
+                      <span className="player-name" style={{ fontSize: 14 }}>
+                        <bdi>{p.name}</bdi>
+                      </span>
+                      <span className={`team-tag ${def.team}`}>{def.name}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                onClick={() => setModRolesRefOpen(false)}
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  /* Pass-and-Play Renderer */
   const resetLocal = () => {
     setUnlocked(false);
     setSelectedTargets([]);
@@ -65,13 +416,12 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     patch: Partial<NightActionState>,
     gamblerBetTargetId?: string
   ) => {
+    playConfirm();
     resetLocal();
     onCompleteTurn(patch, gamblerBetTargetId);
   };
 
   const teammates = getMafiaTeammates(players, currentPlayer.id);
-  const nonMafiaAlive = alivePlayers.filter((p) => !isMafiaTeam(p.role));
-  const maxKillsAllowed = Math.min(settings.killsPerNight, nonMafiaAlive.length);
 
   const toggleMafiaTarget = (targetId: string) => {
     setSelectedTargets((prev) => {
@@ -92,6 +442,15 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     if (!singleTarget) return;
     const target = players.find((p) => p.id === singleTarget);
     if (!target) return;
+    playConfirm();
+    if (nightActions.silencerTargetId === currentPlayer.id) {
+      setRevealedInfo({
+        title: 'تم تعطيل قدرتك الليلة',
+        detail: 'عطّل المُعطّل تحقيقك هذه الليلة فلا يمكن كشف الهوية',
+        isAlert: true,
+      });
+      return;
+    }
     const result = inspectPlayerForDetective(target);
     setRevealedInfo({
       title: `نتيجة التحقيق: ${result.label}`,
@@ -104,6 +463,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     if (!singleTarget) return;
     const target = players.find((p) => p.id === singleTarget);
     if (!target) return;
+    playConfirm();
     const result = inspectPlayerForSpy(target);
     setRevealedInfo({
       title: `دور ${target.name}: ${result.roleName}`,
@@ -120,6 +480,8 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   const isPassiveNightRole =
     currentPlayer.role === 'citizen' ||
     currentPlayer.role === 'hunter' ||
+    currentPlayer.role === 'mayor' ||
+    currentPlayer.role === 'lovers' ||
     currentPlayer.role === 'jester' ||
     (currentPlayer.role === 'gambler' && !needsGamblerBet);
 
@@ -181,7 +543,6 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
           </div>
         ) : (
           <>
-            {/* Role Header */}
             <div className="surface-card row-between">
               <div className="row-center">
                 <div className="role-crest-box" style={{ width: 44, height: 44 }}>
@@ -197,7 +558,6 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
               <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
             </div>
 
-            {/* Passive roles */}
             {isPassiveNightRole && (
               <div
                 className="stack-md"
@@ -227,7 +587,6 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
               </div>
             )}
 
-            {/* Gambler Round 1 Bet */}
             {needsGamblerBet && (
               <>
                 <div className="stack-xs">
@@ -336,7 +695,72 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
               </>
             )}
 
-            {/* Spy: choose Kill OR Spy */}
+            {/* Silencer (Mafia team) */}
+            {currentPlayer.role === 'silencer' && (
+              <>
+                {teammates.length > 0 && (
+                  <div className="surface-card accent-tint" style={{ padding: 12 }}>
+                    <span className="text-muted" style={{ color: '#e46b6b' }}>
+                      فريقك:{' '}
+                    </span>
+                    <span style={{ fontSize: 14 }}>
+                      {teammates.map((t, i) => (
+                        <span key={t.id}>
+                          {i > 0 ? '، ' : ''}
+                          <bdi>{t.name}</bdi> ({ROLES[t.role].name}
+                          {t.alive ? '' : ' — مُقصى'})
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                )}
+
+                <div className="stack-xs">
+                  <h2 className="heading-lg">اختر لاعباً لتعطيل قدرته</h2>
+                  <p className="text-secondary" style={{ margin: 0 }}>
+                    تتعطل قدرته الليلية (حماية الطبيب أو الحارس أو فحص المحقق) في هذه الليلة
+                  </p>
+                </div>
+
+                <div className="stack-xs">
+                  {nonMafiaAlive.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`player-row selectable ${
+                        singleTarget === p.id ? 'selected' : ''
+                      }`}
+                      onClick={() => setSingleTarget(p.id)}
+                    >
+                      <span className="player-name">
+                        <bdi>{p.name}</bdi>
+                      </span>
+                      {singleTarget === p.id && <CheckIcon size={18} />}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="screen-footer">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full"
+                    disabled={!singleTarget}
+                    onClick={() =>
+                      finishTurn({
+                        silencerTargetId: singleTarget ?? undefined,
+                        ...(nightActions.mafiaTargets.length === 0 && singleTarget
+                          ? { mafiaTargets: [singleTarget] }
+                          : {}),
+                      })
+                    }
+                  >
+                    تأكيد التعطيل وتمرير الجهاز
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* Spy */}
             {currentPlayer.role === 'spy' && (
               <>
                 {teammates.length > 0 && (
@@ -513,27 +937,40 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                 <div className="stack-xs">
                   <h2 className="heading-lg">اختر لاعباً لحمايته</h2>
                   <p className="text-secondary" style={{ margin: 0 }}>
-                    يمكنك حماية نفسك أو أي لاعب آخر على قيد الحياة
+                    {settings.preventConsecutiveDoctorSave
+                      ? 'لا يمكنك حماية نفس اللاعب ليلتين متتاليتين'
+                      : 'يمكنك حماية نفسك أو أي لاعب آخر على قيد الحياة'}
                   </p>
                 </div>
 
                 <div className="stack-xs">
-                  {alivePlayers.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={`player-row selectable ${
-                        singleTarget === p.id ? 'selected' : ''
-                      }`}
-                      onClick={() => setSingleTarget(p.id)}
-                    >
-                      <span className="player-name">
-                        <bdi>{p.name}</bdi>
-                        {p.id === currentPlayer.id ? ' (أنت)' : ''}
-                      </span>
-                      {singleTarget === p.id && <CheckIcon size={18} />}
-                    </button>
-                  ))}
+                  {alivePlayers.map((p) => {
+                    const blocked =
+                      settings.preventConsecutiveDoctorSave &&
+                      lastDoctorTargetId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={blocked}
+                        className={`player-row selectable ${
+                          singleTarget === p.id ? 'selected' : ''
+                        }`}
+                        style={blocked ? { opacity: 0.45 } : undefined}
+                        onClick={() => setSingleTarget(p.id)}
+                      >
+                        <span className="player-name">
+                          <bdi>{p.name}</bdi>
+                          {p.id === currentPlayer.id ? ' (أنت)' : ''}
+                        </span>
+                        {blocked ? (
+                          <span className="text-muted">حُمِيَ الليلة الماضية</span>
+                        ) : (
+                          singleTarget === p.id && <CheckIcon size={18} />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="screen-footer">

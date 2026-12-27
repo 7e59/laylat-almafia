@@ -1,5 +1,6 @@
-import React from 'react';
-import { BackIcon, ExitIcon } from '../icons/Icons';
+import React, { useState } from 'react';
+import { isSoundMuted, setSoundMuted } from '../../audio/soundEngine';
+import { BackIcon, ExitIcon, VolumeOffIcon, VolumeOnIcon } from '../icons/Icons';
 
 interface TopBarProps {
   title?: string;
@@ -7,6 +8,7 @@ interface TopBarProps {
   onExit?: () => void;
   startSlot?: React.ReactNode;
   endSlot?: React.ReactNode;
+  showSoundToggle?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -15,7 +17,16 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExit,
   startSlot,
   endSlot,
+  showSoundToggle = true,
 }) => {
+  const [muted, setMuted] = useState(() => isSoundMuted());
+
+  const toggleSound = () => {
+    const next = !muted;
+    setSoundMuted(next);
+    setMuted(next);
+  };
+
   return (
     <header className="top-bar">
       <div className="top-bar-slot">
@@ -36,6 +47,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       <div className="top-bar-slot end">
         {endSlot}
+        {showSoundToggle && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={toggleSound}
+            aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
+          >
+            {muted ? <VolumeOffIcon size={17} /> : <VolumeOnIcon size={17} />}
+          </button>
+        )}
         {onExit && (
           <button
             type="button"

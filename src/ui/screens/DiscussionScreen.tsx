@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { playAlert } from '../../audio/soundEngine';
 import type { Player } from '../../engine/types';
 import { TopBar } from '../components/TopBar';
 import { ChatIcon, ClockIcon, SkullIcon, SunIcon } from '../icons/Icons';
@@ -17,6 +18,8 @@ function formatSeconds(total: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+type SuspicionMark = 'none' | 'suspect' | 'clear';
+
 export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
   round,
   players,
@@ -26,6 +29,16 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
 }) => {
   const [remaining, setRemaining] = useState(discussionSeconds);
   const [running, setRunning] = useState(discussionSeconds > 0);
+  const [marks, setMarks] = useState<Record<string, SuspicionMark>>({});
+
+  const cycleMark = (playerId: string) => {
+    setMarks((prev) => {
+      const cur = prev[playerId] ?? 'none';
+      const next: SuspicionMark =
+        cur === 'none' ? 'suspect' : cur === 'suspect' ? 'clear' : 'none';
+      return { ...prev, [playerId]: next };
+    });
+  };
 
   useEffect(() => {
     if (!running || remaining <= 0) return;
@@ -33,6 +46,7 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
       setRemaining((prev) => {
         if (prev <= 1) {
           setRunning(false);
+          playAlert();
           return 0;
         }
         return prev - 1;
@@ -107,26 +121,52 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
         )}
 
         <div className="stack-xs">
-          {players.map((p) => (
-            <div
-              key={p.id}
-              className={`player-row ${p.alive ? '' : 'dead'}`}
-            >
-              <div className="player-row-start">
-                <span className="seat-badge" style={{ width: 32, height: 32, fontSize: 13 }}>
-                  {p.seatNumber}
-                </span>
-                <span className="player-name">
-                  <bdi>{p.name}</bdi>
-                </span>
-              </div>
-              {!p.alive && (
-                <span className="row-center text-muted" aria-label="مُقصى">
-                  <SkullIcon size={16} />
-                </span>
-              )}
-            </div>
-          ))}
+          <span className="text-muted" style={{ textAlign: 'center' }}>
+            المس اسم أي لاعب لوضع علامة نقاش (مشتبه به / بريء)
+          </span>
+          {players.map((p) => {
+            const mark = marks[p.id] ?? 'none';
+            if (!p.alive) {
+              return (
+                <div key={p.id} className="player-row dead">
+                  <div className="player-row-start">
+                    <span className="seat-badge" style={{ width: 32, height: 32, fontSize: 13 }}>
+                      {p.seatNumber}
+                    </span>
+                    <span className="player-name">
+                      <bdi>{p.name}</bdi>
+                    </span>
+                  </div>
+                  <span className="row-center text-muted" aria-label="مُقصى">
+                    <SkullIcon size={16} />
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className="player-row selectable"
+                onClick={() => cycleMark(p.id)}
+              >
+                <div className="player-row-start">
+                  <span className="seat-badge" style={{ width: 32, height: 32, fontSize: 13 }}>
+                    {p.seatNumber}
+                  </span>
+                  <span className="player-name">
+                    <bdi>{p.name}</bdi>
+                  </span>
+                </div>
+                {mark === 'suspect' && (
+                  <span className="team-tag mafia">مشتبه به</span>
+                )}
+                {mark === 'clear' && (
+                  <span className="team-tag citizens">بريء</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <div className="screen-footer">

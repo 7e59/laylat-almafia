@@ -152,9 +152,60 @@ export const TrophyIcon: React.FC<IconProps> = ({ size = 28, className }) => (
   </svg>
 );
 
+export const VolumeOnIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M11 5L6 9H3v6h3l5 4V5z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+    <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+  </svg>
+);
+
+export const VolumeOffIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M11 5L6 9H3v6h3l5 4V5z" />
+    <path d="M16 9l5 6M21 9l-5 6" />
+  </svg>
+);
+
+export const ShuffleIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M16 3h5v5" />
+    <path d="M4 20L21 3" />
+    <path d="M21 16v5h-5" />
+    <path d="M15 15l6 6" />
+    <path d="M4 4l5 5" />
+  </svg>
+);
+
+export const BookmarkIcon: React.FC<IconProps> = ({ size = 16, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M6 4h12v17l-6-4-6 4V4z" />
+  </svg>
+);
+
+export const TrashIcon: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" />
+  </svg>
+);
+
+export const MicIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0" />
+    <path d="M12 18v3M8.5 21h7" />
+  </svg>
+);
+
+export const SettingsIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...baseProps(size, className)}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </svg>
+);
+
 /**
- * Original geometric SVG Role Crests (signature detail of Laylat Al-Mafia).
- * Drawn with uniform 1.5px stroke, zero third-party artwork.
+ * Original geometric SVG Role Crests for all 13 roles.
  */
 export const RoleCrest: React.FC<{ role: RoleId; size?: number }> = ({
   role,
@@ -211,6 +262,20 @@ export const RoleCrest: React.FC<{ role: RoleId; size?: number }> = ({
           <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
         </svg>
       );
+    case 'mayor':
+      return (
+        <svg {...props}>
+          <path d="M3 10l9-5 9 5" />
+          <path d="M5 10v8M10 10v8M14 10v8M19 10v8" />
+          <path d="M3 18h18M3 21h18" />
+        </svg>
+      );
+    case 'lovers':
+      return (
+        <svg {...props}>
+          <path d="M12 20s-7-4.4-7-9.5A4 4 0 0 1 12 7.8a4 4 0 0 1 7 2.7C19 15.6 12 20 12 20z" />
+        </svg>
+      );
     case 'godfather':
       return (
         <svg {...props}>
@@ -224,6 +289,14 @@ export const RoleCrest: React.FC<{ role: RoleId; size?: number }> = ({
           <path d="M3 12s3.5-5.5 9-5.5S21 12 21 12s-3.5 5.5-9 5.5S3 12 3 12z" />
           <circle cx="12" cy="12" r="2.5" />
           <path d="M4 4l16 16" />
+        </svg>
+      );
+    case 'silencer':
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M6.5 6.5l11 11" />
+          <path d="M9.5 15h5" />
         </svg>
       );
     case 'jester':

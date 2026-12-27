@@ -7,15 +7,15 @@ interface SeatingRingProps {
 
 export const SeatingRing: React.FC<SeatingRingProps> = ({ players }) => {
   const count = players.length;
-  const size = 320;
+  const size = 304;
   const center = size / 2;
-  const radius = count > 12 ? 128 : 118;
+  const radius = count > 12 ? 114 : 108;
 
   return (
     <div className="seating-ring-wrap" aria-label="مخطط الجلوس الدائري">
       <svg
-        width={size}
-        height={size}
+        width="100%"
+        height="100%"
         viewBox={`0 0 ${size} ${size}`}
         style={{ position: 'absolute', inset: 0 }}
         aria-hidden="true"
@@ -32,7 +32,7 @@ export const SeatingRing: React.FC<SeatingRingProps> = ({ players }) => {
         <circle
           cx={center}
           cy={center}
-          r={radius - 36}
+          r={radius - 32}
           fill="none"
           stroke="rgba(244, 240, 236, 0.05)"
           strokeWidth="1"
@@ -42,16 +42,16 @@ export const SeatingRing: React.FC<SeatingRingProps> = ({ players }) => {
       {players.map((player, index) => {
         // Start from top (-90 deg) and move clockwise
         const angle = -Math.PI / 2 + (index / count) * Math.PI * 2;
-        const x = center + radius * Math.cos(angle);
-        const y = center + radius * Math.sin(angle);
+        const xPct = ((center + radius * Math.cos(angle)) / size) * 100;
+        const yPct = ((center + radius * Math.sin(angle)) / size) * 100;
 
         return (
           <div
             key={player.id}
             className="seating-node"
             style={{
-              left: `${x}px`,
-              top: `${y}px`,
+              left: `${xPct}%`,
+              top: `${yPct}%`,
             }}
           >
             <div className="seating-circle">{player.seatNumber}</div>

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { playConfirm } from '../../audio/soundEngine';
 import { getAlivePlayers } from '../../engine/gameEngine';
 import { ROLES } from '../../engine/roles';
 import type {
@@ -18,6 +19,7 @@ interface VotingScreenProps {
   outcome: DayVoteOutcome | null;
   pendingHunterId: string | null;
   onSubmitVote: (targetId: string | null) => void;
+  onSubmitQuickVote: (targetId: string | null) => void;
   onContinueAfterVote: () => void;
   onHunterShoot: (targetId: string) => void;
   onExit: () => void;
@@ -32,6 +34,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
   outcome,
   pendingHunterId,
   onSubmitVote,
+  onSubmitQuickVote,
   onContinueAfterVote,
   onHunterShoot,
   onExit,
@@ -86,6 +89,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
               disabled={!hunterTarget}
               onClick={() => {
                 if (hunterTarget) {
+                  playConfirm();
                   const target = hunterTarget;
                   setHunterTarget(null);
                   onHunterShoot(target);
@@ -136,6 +140,19 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
                     </span>
                   </div>
                 )}
+                {outcome.heartbrokenLoverIds.map((loverId) => {
+                  const lover = players.find((p) => p.id === loverId);
+                  if (!lover) return null;
+                  return (
+                    <p
+                      key={loverId}
+                      className="text-secondary"
+                      style={{ margin: '6px 0 0', color: '#f08a8a' }}
+                    >
+                      وخرج معه شريكه <bdi>{lover.name}</bdi> (العاشقان)
+                    </p>
+                  );
+                })}
               </>
             ) : (
               <>
@@ -147,7 +164,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
             )}
           </div>
 
-          {settings.showVotes && (
+          {settings.showVotes && !outcome.wasQuickVote && (
             <section className="surface-card stack-sm">
               <h3 className="section-label">تفاصيل الأصوات</h3>
               <div className="stack-xs">
@@ -168,11 +185,15 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
                     >
                       <span>
                         <bdi>{voter?.name}</bdi>
+                        {v.weight > 1 ? ' (×2)' : ''}
                       </span>
                       <span className="text-secondary">
                         {target ? (
                           <>
-                            صوّت ضد <strong style={{ color: 'var(--text-primary)' }}><bdi>{target.name}</bdi></strong>
+                            صوّت ضد{' '}
+                            <strong style={{ color: 'var(--text-primary)' }}>
+                              <bdi>{target.name}</bdi>
+                            </strong>
                           </>
                         ) : (
                           'تخطى التصويت'
@@ -201,7 +222,75 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
     );
   }
 
-  // Pass-and-Play Secret Voting
+  /* Quick Hand-Raise Voting Mode */
+  if (settings.votingMode === 'quick') {
+    return (
+      <>
+        <TopBar
+          title="التصويت السريع"
+          startSlot={<span className="text-secondary tabular">الجولة {round}</span>}
+          onExit={onExit}
+        />
+        <main className="screen" style={{ paddingTop: 20 }}>
+          <div className="stack-xs">
+            <h2 className="heading-lg">من اتفقتم على إقصائه؟</h2>
+            <p className="text-secondary" style={{ margin: 0 }}>
+              صوّتوا برفع الأيدي ثم اختر اللاعب الحاصل على أكثر الأصوات (أو تخطي)
+            </p>
+          </div>
+
+          <div className="stack-xs">
+            {alivePlayers.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`player-row selectable ${
+                  selected === p.id ? 'selected' : ''
+                }`}
+                onClick={() => setSelected(p.id)}
+              >
+                <span className="player-name">
+                  <bdi>{p.name}</bdi>
+                </span>
+                {selected === p.id && <CheckIcon size={18} />}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              className={`player-row selectable ${
+                selected === 'skip' ? 'selected' : ''
+              }`}
+              onClick={() => setSelected('skip')}
+            >
+              <span className="player-name text-secondary">
+                لا إقصاء في هذه الجولة (تخطي)
+              </span>
+              {selected === 'skip' && <CheckIcon size={18} />}
+            </button>
+          </div>
+
+          <div className="screen-footer">
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              disabled={selected === null}
+              onClick={() => {
+                playConfirm();
+                const target = selected === 'skip' ? null : selected;
+                setSelected(null);
+                onSubmitQuickVote(target);
+              }}
+            >
+              تأكيد نتيجة التصويت
+            </button>
+          </div>
+        </main>
+      </>
+    );
+  }
+
+  /* Pass-and-Play Secret Voting Mode */
   return (
     <>
       <TopBar
@@ -254,7 +343,9 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
                 من تصوّت لإقصائه يا <bdi>{currentVoter.name}</bdi>؟
               </h2>
               <p className="text-secondary" style={{ margin: 0 }}>
-                اختر لاعباً واحداً أو تخطّ التصويت
+                {currentVoter.role === 'mayor'
+                  ? 'أنت العمدة: صوتك يُحسب بصوتين في هذه الجولة'
+                  : 'اختر لاعباً واحداً أو تخطّ التصويت'}
               </p>
             </div>
 
@@ -295,6 +386,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
                 className="btn btn-primary btn-full"
                 disabled={selected === null}
                 onClick={() => {
+                  playConfirm();
                   const voteTarget = selected === 'skip' ? null : selected;
                   setSelected(null);
                   setUnlocked(false);
