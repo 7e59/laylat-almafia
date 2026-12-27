@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { playConfirm, playVictory } from '../../audio/soundEngine';
 import { APP_CONFIG } from '../../config/app';
+import { computeRoundAwards } from '../../engine/awards';
 import { ROLES } from '../../engine/roles';
 import type { Player, RoundLog, WinnerInfo } from '../../engine/types';
 import type { ScoreboardMap } from '../../storage/persistence';
@@ -89,6 +90,8 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8);
 
+  const awards = computeRoundAwards(players, winner, history);
+
   return (
     <>
       <TopBar title="نهاية اللعبة" />
@@ -106,6 +109,35 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           </p>
           <span className="text-muted tabular">عدد الجولات: {roundsPlayed}</span>
         </div>
+
+        {/* End-of-Round Awards */}
+        {awards.length > 0 && (
+          <section className="surface-card brass-tint stack-sm">
+            <h2 className="section-label">ألقاب الجولة</h2>
+            <div className="stack-xs">
+              {awards.map((aw) => (
+                <div
+                  key={aw.title}
+                  className="row-between"
+                  style={{
+                    paddingBlock: 6,
+                    borderBottom: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--brass)' }}>
+                      {aw.title}
+                    </span>
+                    <span className="text-muted">{aw.detail}</span>
+                  </div>
+                  <span style={{ fontWeight: 600, fontSize: 14 }}>
+                    <bdi>{aw.playerName}</bdi>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Full Role Reveal */}
         <section className="stack-sm">

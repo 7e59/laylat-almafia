@@ -4,7 +4,11 @@ import {
   stopNarrator,
   type NarratorClipId,
 } from '../../audio/narrator';
-import { playConfirm } from '../../audio/soundEngine';
+import {
+  playConfirm,
+  startNightAmbience,
+  stopNightAmbience,
+} from '../../audio/soundEngine';
 import {
   getAlivePlayers,
   getMafiaTeammates,
@@ -154,6 +158,13 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
 
   const isVoiceAuto = settings.nightMode === 'voice_auto';
   const currentModStep = moderatorSteps[modStepIdx];
+
+  useEffect(() => {
+    startNightAmbience();
+    return () => {
+      stopNightAmbience();
+    };
+  }, []);
 
   // Auto-play Gulf Arabic voice clips when nightMode === 'voice_auto'
   useEffect(() => {

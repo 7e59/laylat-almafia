@@ -37,6 +37,9 @@ export function setSoundMuted(muted: boolean): void {
   } catch {
     // ignore
   }
+  if (muted) {
+    stopNightAmbience();
+  }
 }
 
 export function vibrate(pattern: number | number[] = 14): void {
@@ -111,4 +114,68 @@ export function playVictory(): void {
   playTone(493.88, 160, 'triangle', 0.07, 120);
   playTone(587.33, 180, 'triangle', 0.07, 240);
   playTone(783.99, 360, 'sine', 0.08, 370);
+}
+
+/* Subtle offline ambient night drone (low-pass filtered dark fifth, 0 KB assets) */
+let ambientNodes: { osc1: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null =
+  null;
+
+export function startNightAmbience(): void {
+  if (isSoundMuted() || ambientNodes) return;
+  const ctx = getContext();
+  if (!ctx) return;
+
+  try {
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(73.42, ctx.currentTime); // D2
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(110.0, ctx.currentTime); // A2
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(220, ctx.currentTime);
+
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.022, ctx.currentTime + 1.4);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc1.start();
+    osc2.start();
+    ambientNodes = { osc1, osc2, gain };
+  } catch {
+    // ignore
+  }
+}
+
+export function stopNightAmbience(): void {
+  if (!ambientNodes) return;
+  const { osc1, osc2, gain } = ambientNodes;
+  ambientNodes = null;
+  try {
+    const ctx = getContext();
+    if (ctx) {
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+      window.setTimeout(() => {
+        try {
+          osc1.stop();
+          osc2.stop();
+        } catch {
+          // ignore
+        }
+      }, 400);
+    } else {
+      osc1.stop();
+      osc2.stop();
+    }
+  } catch {
+    // ignore
+  }
 }

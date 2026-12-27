@@ -54,6 +54,7 @@ export interface RoomPublicSnapshot {
   /** Currently active night step (if stage === 'night') */
   activeNightStep: NightRoleStepId | null;
   narratorCaption: string;
+  discussionEndsAt: number | null;
   lastDoctorTargetId: string | null;
   lastNightOutcome: NightOutcome | null;
   lastVoteOutcome: DayVoteOutcome | null;
