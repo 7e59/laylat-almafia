@@ -11,8 +11,8 @@ interface PeekCardProps {
   onPeeked: () => void;
 }
 
-const MAX_DRAG = 352;
-const PEEK_THRESHOLD = 90;
+const MAX_DRAG = 370;
+const PEEK_THRESHOLD = 85;
 
 export const PeekCard: React.FC<PeekCardProps> = ({
   player,
@@ -69,7 +69,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
   };
 
   return (
-    <div className="stack-sm" style={{ alignItems: 'center' }}>
+    <div className="stack-md" style={{ alignItems: 'center', width: '100%' }}>
       <div className="peek-stage">
         <div className="peek-under">
           <div
@@ -119,7 +119,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               style={{ width: '100%', padding: '8px 12px', marginTop: 2 }}
             >
               <div className="text-muted" style={{ color: 'var(--brass)', marginBottom: 2 }}>
-                شريكك (العاشق)
+                شريكك (العفويين)
               </div>
               <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
                 <bdi>{loverPartner.name}</bdi>

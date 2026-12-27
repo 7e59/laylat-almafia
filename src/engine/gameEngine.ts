@@ -1,6 +1,7 @@
 import { APP_CONFIG } from '../config/app';
 import { isMafiaTeam, ROLES } from './roles';
 import type {
+  ChaosEvent,
   DayVoteOutcome,
   GameSettings,
   GameState,
@@ -12,6 +13,31 @@ import type {
   VoteRecord,
   WinnerInfo,
 } from './types';
+
+export const CHAOS_EVENTS: ChaosEvent[] = [
+  {
+    id: 'voice_from_grave',
+    title: 'صوت من القبر',
+    description: 'يُسمح للمقتول بقول جملة أخيرة واحدة للجلسة بعد إعلان موته',
+  },
+  {
+    id: 'quick_trial',
+    title: 'محاكمة سريعة',
+    description: 'يتقلص مؤقّت النقاش إلى النصف لهذا اليوم فقط',
+  },
+  {
+    id: 'quiet_night',
+    title: 'ليلة هادئة',
+    description: 'هدنة غامضة — لم يحدث أي قتل هذه الليلة لزيادة الشك بين الجميع',
+  },
+];
+
+export function rollChaosEvent(rng: () => number = Math.random): ChaosEvent | null {
+  // ~55% chance to trigger a chaos event each round when Chaos Mode is enabled
+  if (rng() > 0.55) return null;
+  const idx = Math.floor(rng() * CHAOS_EVENTS.length);
+  return CHAOS_EVENTS[idx] ?? null;
+}
 
 export interface GamePreset {
   id: 'quick' | 'balanced' | 'chaotic';
@@ -35,49 +61,51 @@ export function createDefaultSettings(): GameSettings {
       godfather: false,
       spy: false,
       silencer: false,
+      muter: false,
       jester: false,
       gambler: false,
+      serial_killer: false,
     },
     revealEliminatedRole: true,
+    revealNightKilledRole: false,
     showVotes: true,
+    allowDoctorSelfSave: true,
     preventConsecutiveDoctorSave: true,
+    tieVoteRule: 'no_elimination',
     discussionSeconds: APP_CONFIG.defaultDiscussionSeconds,
     nightMode: 'pass',
     votingMode: 'secret',
+    chaosMode: false,
+    ghostRevealEnabled: true,
+    narratorStyle: 'cinematic',
+    quickMode: false,
   };
 }
 
 export const GAME_PRESETS: GamePreset[] = [
   {
     id: 'quick',
-    label: 'جلسة سريعة',
-    summary: '6 لاعبين، مافيا 1، طبيب ومحقق',
+    label: 'جولة سريعة (~5 دقائق)',
+    summary: 'ليلة واحدة، نقاش 90 ثانية، وتصويت واحد حاسم',
     apply: (current) =>
       sanitizeSettings({
         ...current,
-        playerCount: 6,
+        playerCount: Math.min(8, Math.max(4, current.playerCount)),
         mafiaCount: 1,
         killsPerNight: 1,
-        discussionSeconds: 120,
+        discussionSeconds: 90,
+        quickMode: true,
         specialRoles: {
+          ...createDefaultSettings().specialRoles,
           doctor: true,
           detective: true,
-          bodyguard: false,
-          hunter: false,
-          mayor: false,
-          lovers: false,
-          godfather: false,
-          spy: false,
-          silencer: false,
-          jester: false,
-          gambler: false,
         },
       }),
   },
   {
     id: 'balanced',
     label: 'جلسة متوازنة',
-    summary: '8 لاعبين، مافيا 2، طبيب ومحقق وحارس وصياد',
+    summary: '8 لاعبين، مافيا 2، طبيب ومحقق وحارس وصياد وعراب',
     apply: (current) =>
       sanitizeSettings({
         ...current,
@@ -85,25 +113,21 @@ export const GAME_PRESETS: GamePreset[] = [
         mafiaCount: 2,
         killsPerNight: 1,
         discussionSeconds: 180,
+        quickMode: false,
         specialRoles: {
+          ...createDefaultSettings().specialRoles,
           doctor: true,
           detective: true,
           bodyguard: true,
           hunter: true,
-          mayor: false,
-          lovers: false,
           godfather: true,
-          spy: false,
-          silencer: false,
-          jester: false,
-          gambler: false,
         },
       }),
   },
   {
     id: 'chaotic',
-    label: 'جلسة حماسية',
-    summary: '12 لاعباً، مافيا 3، أغلب الأدوار الخاصة',
+    label: 'جلسة حماسية (وضع الفوضى)',
+    summary: '12 لاعباً، مافيا 3، قاتل متسلسل ومُخرِس وأحداث عشوائية',
     apply: (current) =>
       sanitizeSettings({
         ...current,
@@ -111,6 +135,8 @@ export const GAME_PRESETS: GamePreset[] = [
         mafiaCount: 3,
         killsPerNight: 1,
         discussionSeconds: 240,
+        quickMode: false,
+        chaosMode: true,
         specialRoles: {
           doctor: true,
           detective: true,
@@ -120,9 +146,11 @@ export const GAME_PRESETS: GamePreset[] = [
           lovers: true,
           godfather: true,
           spy: true,
-          silencer: true,
+          silencer: false,
+          muter: true,
           jester: true,
-          gambler: true,
+          gambler: false,
+          serial_killer: true,
         },
       }),
   },
@@ -132,7 +160,7 @@ export function getMaxMafiaForPlayers(playerCount: number): number {
   return Math.max(1, Math.min(3, Math.floor((playerCount - 1) / 2)));
 }
 
-const MAFIA_SPECIALS: SpecialRoleId[] = ['godfather', 'spy', 'silencer'];
+const MAFIA_SPECIALS: SpecialRoleId[] = ['godfather', 'spy', 'silencer', 'muter'];
 const NON_MAFIA_SPECIALS: SpecialRoleId[] = [
   'doctor',
   'detective',
@@ -142,10 +170,15 @@ const NON_MAFIA_SPECIALS: SpecialRoleId[] = [
   'lovers',
   'jester',
   'gambler',
+  'serial_killer',
 ];
 
 export function getRoleSeatCost(roleId: SpecialRoleId): number {
   return ROLES[roleId].seatsRequired ?? 1;
+}
+
+export function getRoleMinPlayers(roleId: SpecialRoleId): number {
+  return ROLES[roleId].minPlayers ?? APP_CONFIG.minPlayers;
 }
 
 export function sanitizeSettings(raw: GameSettings): GameSettings {
@@ -166,7 +199,10 @@ export function sanitizeSettings(raw: GameSettings): GameSettings {
   let activeMafiaSpecials = 0;
   for (const r of MAFIA_SPECIALS) {
     if (specialRoles[r]) {
-      if (activeMafiaSpecials < mafiaCount) {
+      if (
+        playerCount >= getRoleMinPlayers(r) &&
+        activeMafiaSpecials < mafiaCount
+      ) {
         activeMafiaSpecials++;
       } else {
         specialRoles[r] = false;
@@ -179,7 +215,10 @@ export function sanitizeSettings(raw: GameSettings): GameSettings {
   for (const r of NON_MAFIA_SPECIALS) {
     if (specialRoles[r]) {
       const cost = getRoleSeatCost(r);
-      if (usedNonMafiaSeats + cost <= nonMafiaSlots) {
+      if (
+        playerCount >= getRoleMinPlayers(r) &&
+        usedNonMafiaSeats + cost <= nonMafiaSlots
+      ) {
         usedNonMafiaSeats += cost;
       } else {
         specialRoles[r] = false;
@@ -194,16 +233,28 @@ export function sanitizeSettings(raw: GameSettings): GameSettings {
     killsPerNight,
     specialRoles,
     revealEliminatedRole: Boolean(raw.revealEliminatedRole),
+    revealNightKilledRole: Boolean(raw.revealNightKilledRole),
     showVotes: Boolean(raw.showVotes),
+    allowDoctorSelfSave:
+      raw.allowDoctorSelfSave !== undefined ? Boolean(raw.allowDoctorSelfSave) : true,
     preventConsecutiveDoctorSave:
       raw.preventConsecutiveDoctorSave !== undefined
         ? Boolean(raw.preventConsecutiveDoctorSave)
         : true,
+    tieVoteRule: raw.tieVoteRule === 'runoff' ? 'runoff' : 'no_elimination',
     nightMode:
       raw.nightMode === 'moderator' || raw.nightMode === 'voice_auto'
         ? raw.nightMode
         : 'pass',
     votingMode: raw.votingMode === 'quick' ? 'quick' : 'secret',
+    chaosMode: Boolean(raw.chaosMode),
+    ghostRevealEnabled:
+      raw.ghostRevealEnabled !== undefined ? Boolean(raw.ghostRevealEnabled) : true,
+    narratorStyle:
+      raw.narratorStyle === 'witty' || raw.narratorStyle === 'gulf'
+        ? raw.narratorStyle
+        : 'cinematic',
+    quickMode: Boolean(raw.quickMode),
   };
 }
 
@@ -295,7 +346,6 @@ export function assignPlayers(
     alive: true,
   }));
 
-  // Link the two Lovers to each other
   const lovers = players.filter((p) => p.role === 'lovers');
   if (lovers.length === 2) {
     lovers[0].loverPartnerId = lovers[1].id;
@@ -314,8 +364,13 @@ export function createInitialGameState(settings?: GameSettings): GameState {
     currentTurnIndex: 0,
     nightActions: createEmptyNightActions(),
     lastDoctorTargetId: null,
+    lastMutedTargetId: null,
+    mutedPlayerIdToday: null,
+    activeChaosEvent: null,
     lastNightOutcome: null,
     dayVotes: [],
+    correctMafiaVoterIds: [],
+    runoffCandidateIds: null,
     lastVoteOutcome: null,
     pendingHunterId: null,
     history: [],
@@ -349,6 +404,9 @@ export function inspectPlayerForDetective(target: Player): {
   if (target.role === 'godfather') {
     return { isMafia: false, label: 'بريء' };
   }
+  if (target.role === 'serial_killer') {
+    return { isMafia: true, label: 'مشتبه / خطر' };
+  }
   if (isMafiaTeam(target.role)) {
     return { isMafia: true, label: 'من المافيا' };
   }
@@ -370,21 +428,31 @@ export function inspectPlayerForSpy(target: Player): {
 
 export function checkTeamWinner(players: Player[]): WinnerInfo | null {
   const alive = getAlivePlayers(players);
+  const aliveSK = alive.find((p) => p.role === 'serial_killer');
   const aliveMafia = alive.filter((p) => isMafiaTeam(p.role));
   const aliveOthers = alive.filter((p) => !isMafiaTeam(p.role));
 
-  if (aliveMafia.length === 0) {
+  if (aliveSK && alive.length <= 2) {
+    return {
+      type: 'serial_killer',
+      title: 'فاز القاتل المتسلسل',
+      reason: `تغلّب ${aliveSK.name} على المافيا والمواطنين معاً وفاز وحده`,
+      winnerPlayerIds: [aliveSK.id],
+    };
+  }
+
+  if (aliveMafia.length === 0 && !aliveSK) {
     return {
       type: 'citizens',
       title: 'فاز فريق المواطنين',
-      reason: 'تم القضاء على جميع أفراد المافيا بنجاح',
+      reason: 'تم القضاء على جميع التهديدات في المدينة بنجاح',
       winnerPlayerIds: players
         .filter((p) => ROLES[p.role].team === 'citizens')
         .map((p) => p.id),
     };
   }
 
-  if (aliveMafia.length >= aliveOthers.length) {
+  if (!aliveSK && aliveMafia.length > 0 && aliveMafia.length >= aliveOthers.length) {
     return {
       type: 'mafia',
       title: 'فاز فريق المافيا',
@@ -398,9 +466,6 @@ export function checkTeamWinner(players: Player[]): WinnerInfo | null {
   return null;
 }
 
-/**
- * Applies Lovers heartbreak cascade whenever a player dies.
- */
 function applyLoverCascade(
   players: Player[],
   newlyDeadIds: string[],
@@ -420,7 +485,7 @@ function applyLoverCascade(
       partner.eliminatedReason = 'lover_heartbreak';
       heartbrokenIds.push(partner.id);
       timelineEvents.push(
-        `خرج ${partner.name} (العاشق) حزناً على إقصاء شريكه ${dead.name}`
+        `خرج ${partner.name} (العفويين) مع شريكه ${dead.name}`
       );
     }
   }
@@ -428,13 +493,12 @@ function applyLoverCascade(
 }
 
 /**
- * Resolves all night actions cleanly:
- * - Silencer blocks the night ability of one player (Doctor save / Bodyguard guard).
- * - Doctor protects one player from death (unless silenced).
- * - Bodyguard protects one player and dies instead (unless silenced or Doctor saved Bodyguard).
- * - Lovers cascade applies if a Lover dies.
+ * Resolves all night actions with detailed Timeline logging & optional Chaos Mode event.
  */
-export function resolveNightPhase(state: GameState): {
+export function resolveNightPhase(
+  state: GameState,
+  forcedChaosEvent?: ChaosEvent | null
+): {
   players: Player[];
   outcome: NightOutcome;
   winner: WinnerInfo | null;
@@ -444,21 +508,64 @@ export function resolveNightPhase(state: GameState): {
     mafiaTargets,
     doctorTargetId,
     bodyguardTargetId,
+    detectiveTargetId,
+    spyChoice,
+    spyTargetId,
     silencerTargetId,
+    muterTargetId,
+    serialKillerTargetId,
   } = state.nightActions;
+
+  const chaosEvent =
+    forcedChaosEvent !== undefined
+      ? forcedChaosEvent
+      : state.settings.chaosMode
+      ? rollChaosEvent()
+      : null;
 
   const doctor = players.find((p) => p.role === 'doctor' && p.alive);
   const bodyguard = players.find((p) => p.role === 'bodyguard' && p.alive);
+  const detective = players.find((p) => p.role === 'detective' && p.alive);
+  const serialKiller = players.find((p) => p.role === 'serial_killer' && p.alive);
   const silencedPlayer = silencerTargetId
     ? players.find((p) => p.id === silencerTargetId && p.alive)
     : undefined;
 
   const timelineEvents: string[] = [];
 
+  if (chaosEvent) {
+    timelineEvents.push(`حدث عشوائي — ${chaosEvent.title}: ${chaosEvent.description}`);
+  }
+
   if (silencedPlayer) {
     timelineEvents.push(
       `عطّل المُعطّل قدرة ${silencedPlayer.name} (${ROLES[silencedPlayer.role].name})`
     );
+  }
+
+  // Log Detective investigation into Timeline
+  if (detective && detectiveTargetId) {
+    const inspected = players.find((p) => p.id === detectiveTargetId);
+    if (inspected) {
+      if (silencedPlayer?.id === detective.id) {
+        timelineEvents.push(`حاول المحقق فحص ${inspected.name} لكن المُعطّل أوقف التحقيق`);
+      } else {
+        const res = inspectPlayerForDetective(inspected);
+        timelineEvents.push(
+          `فحص المحقق ${inspected.name} فظهرت النتيجة: ${res.label}`
+        );
+      }
+    }
+  }
+
+  // Log Spy check into Timeline
+  if (spyChoice === 'spy' && spyTargetId) {
+    const spied = players.find((p) => p.id === spyTargetId);
+    if (spied) {
+      timelineEvents.push(
+        `تجسّس الجاسوس على ${spied.name} وكشف دوره (${ROLES[spied.role].name})`
+      );
+    }
   }
 
   const effectiveDoctorTarget =
@@ -467,24 +574,42 @@ export function resolveNightPhase(state: GameState): {
     bodyguard && silencedPlayer?.id !== bodyguard.id
       ? bodyguardTargetId
       : undefined;
+  const effectiveSKTarget =
+    serialKiller && silencedPlayer?.id !== serialKiller.id
+      ? serialKillerTargetId
+      : undefined;
 
-  const uniqueTargets = Array.from(new Set(mafiaTargets)).slice(
-    0,
-    state.settings.killsPerNight
-  );
+  const isQuietNight = chaosEvent?.id === 'quiet_night';
 
-  const killedIds = new Set<string>();
+  const attacks: { targetId: string; source: 'mafia' | 'serial_killer' }[] = [];
+  if (!isQuietNight) {
+    const uniqueMafiaTargets = Array.from(new Set(mafiaTargets)).slice(
+      0,
+      state.settings.killsPerNight
+    );
+    for (const tid of uniqueMafiaTargets) {
+      attacks.push({ targetId: tid, source: 'mafia' });
+    }
+    if (effectiveSKTarget && !uniqueMafiaTargets.includes(effectiveSKTarget)) {
+      attacks.push({ targetId: effectiveSKTarget, source: 'serial_killer' });
+    }
+  }
+
+  const killedMap = new Map<
+    string,
+    'night_kill' | 'serial_killer_kill' | 'bodyguard_sacrifice'
+  >();
   let sacrificedBodyguardId: string | undefined;
   let savedCount = 0;
 
-  for (const targetId of uniqueTargets) {
-    const target = players.find((p) => p.id === targetId && p.alive);
+  for (const atk of attacks) {
+    const target = players.find((p) => p.id === atk.targetId && p.alive);
     if (!target) continue;
 
     if (effectiveDoctorTarget === target.id) {
       savedCount++;
       timelineEvents.push(
-        `استهدفت المافيا ${target.name} لكن الطبيب أنقذه في الوقت المناسب`
+        `استُهدف ${target.name} ليلاً لكن الطبيب أنقذه في الوقت المناسب`
       );
       continue;
     }
@@ -498,9 +623,9 @@ export function resolveNightPhase(state: GameState): {
       savedCount++;
       if (effectiveDoctorTarget !== bodyguard.id) {
         sacrificedBodyguardId = bodyguard.id;
-        killedIds.add(bodyguard.id);
+        killedMap.set(bodyguard.id, 'bodyguard_sacrifice');
         timelineEvents.push(
-          `ضحّى الحارس ${bodyguard.name} بنفسه لحماية ${target.name} من هجوم المافيا`
+          `ضحّى الحارس ${bodyguard.name} بنفسه لحماية ${target.name} من الهجوم الليلي`
         );
       } else {
         timelineEvents.push(
@@ -510,23 +635,30 @@ export function resolveNightPhase(state: GameState): {
       continue;
     }
 
-    killedIds.add(target.id);
-    timelineEvents.push(`أقصت المافيا ${target.name} خلال الليل`);
+    killedMap.set(
+      target.id,
+      atk.source === 'serial_killer' ? 'serial_killer_kill' : 'night_kill'
+    );
+    timelineEvents.push(
+      atk.source === 'serial_killer'
+        ? `أقصى القاتل المتسلسل ${target.name} خلال الليل`
+        : `أقصت المافيا ${target.name} خلال الليل`
+    );
   }
 
-  const baseKilledIds = Array.from(killedIds);
+  const baseKilledIds = Array.from(killedMap.keys());
   const summaryLines: string[] = [];
 
   for (const id of baseKilledIds) {
     const player = players.find((p) => p.id === id);
     if (!player) continue;
+    const reason = killedMap.get(id) ?? 'night_kill';
     player.alive = false;
     player.eliminatedRound = state.round;
-    if (id === sacrificedBodyguardId) {
-      player.eliminatedReason = 'bodyguard_sacrifice';
+    player.eliminatedReason = reason;
+    if (reason === 'bodyguard_sacrifice') {
       summaryLines.push(`ضحّى ${player.name} بنفسه لحماية أحد اللاعبين`);
     } else {
-      player.eliminatedReason = 'night_kill';
       summaryLines.push(`تم قتل ${player.name} خلال الليل`);
     }
   }
@@ -547,11 +679,24 @@ export function resolveNightPhase(state: GameState): {
 
   const allKilledIds = [...baseKilledIds, ...heartbrokenLoverIds];
 
+  const mutedPlayer = muterTargetId
+    ? players.find((p) => p.id === muterTargetId && p.alive)
+    : undefined;
+
   if (allKilledIds.length === 0) {
-    summaryLines.push('لم يُقصَ أحد هذه الليلة');
+    summaryLines.push(
+      isQuietNight ? 'ليلة هادئة — لم يُقصَ أحد هذه الليلة' : 'لم يُقصَ أحد هذه الليلة'
+    );
     if (timelineEvents.length === 0) {
       timelineEvents.push('مرّت الليلة بسلام دون أي إقصاء');
     }
+  }
+
+  if (mutedPlayer) {
+    summaryLines.push(
+      `تم إخراس ${mutedPlayer.name} — يُمنع من الكلام طوال هذا النهار`
+    );
+    timelineEvents.push(`أخرس المُخرِس اللاعب ${mutedPlayer.name} طوال النهار`);
   }
 
   const outcome: NightOutcome = {
@@ -559,8 +704,10 @@ export function resolveNightPhase(state: GameState): {
     killedPlayerIds: allKilledIds,
     sacrificedBodyguardId,
     heartbrokenLoverIds,
+    mutedPlayerId: mutedPlayer?.id,
     savedCount,
     silencedPlayerId: silencedPlayer?.id,
+    chaosEvent,
     summaryLines,
     timelineEvents,
   };
@@ -570,12 +717,13 @@ export function resolveNightPhase(state: GameState): {
 }
 
 /**
- * Resolves the day vote (supports weighted Mayor vote = 2, Quick Vote, Jester, Gambler, Hunter, Lovers).
+ * Resolves day voting (supports Quick Mode decisive 1-round finish, tie runoff, Mayor 2x, Jester, Gambler, Hunter, Lovers).
  */
 export function resolveDayVotes(
   state: GameState,
   votes: VoteRecord[],
-  wasQuickVote = false
+  wasQuickVote = false,
+  isRunoffRound = false
 ): {
   players: Player[];
   outcome: DayVoteOutcome;
@@ -606,8 +754,16 @@ export function resolveDayVotes(
     }
   }
 
+  const isMultiTie = maxVotes > 0 && topCandidates.length > 1 && skipCount < maxVotes;
   const wasTie =
     maxVotes === 0 || topCandidates.length > 1 || skipCount >= maxVotes;
+
+  const runoffRequired =
+    !wasQuickVote &&
+    !isRunoffRound &&
+    isMultiTie &&
+    state.settings.tieVoteRule === 'runoff';
+
   const eliminatedPlayerId = wasTie ? null : topCandidates[0];
 
   let winner: WinnerInfo | null = null;
@@ -661,8 +817,34 @@ export function resolveDayVotes(
         }
       }
     }
+  } else if (runoffRequired) {
+    timelineEvents.push('تعادل التصويت وتقرر إجراء جولة تصويت فاصلة بين المتعادلين');
   } else {
     timelineEvents.push('لم يُقصَ أحد في التصويت النهاري');
+  }
+
+  // Quick Mode: 1 decisive vote resolves the game if no winner yet and no runoff/hunter pending
+  if (state.settings.quickMode && !winner && !runoffRequired && !pendingHunterId) {
+    const aliveMafia = players.filter((p) => p.alive && isMafiaTeam(p.role));
+    if (aliveMafia.length > 0) {
+      winner = {
+        type: 'mafia',
+        title: 'فاز فريق المافيا',
+        reason: 'نجت المافيا من التصويت الحاسم في الجولة السريعة',
+        winnerPlayerIds: players
+          .filter((p) => isMafiaTeam(p.role))
+          .map((p) => p.id),
+      };
+    } else {
+      winner = {
+        type: 'citizens',
+        title: 'فاز فريق المواطنين',
+        reason: 'كشف المواطنون المافيا في التصويت الحاسم',
+        winnerPlayerIds: players
+          .filter((p) => ROLES[p.role].team === 'citizens')
+          .map((p) => p.id),
+      };
+    }
   }
 
   const outcome: DayVoteOutcome = {
@@ -673,6 +855,8 @@ export function resolveDayVotes(
     eliminatedPlayerId,
     heartbrokenLoverIds,
     wasTie,
+    tiedCandidateIds: isMultiTie ? topCandidates : [],
+    runoffRequired,
     wasQuickVote,
     hunterRevengePending: pendingHunterId !== null,
     timelineEvents,

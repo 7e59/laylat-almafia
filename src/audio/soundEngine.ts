@@ -1,9 +1,13 @@
+import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+
 /**
- * Lightweight offline audio & haptics synthesizer using Web Audio API + Vibration API.
- * Zero external audio files, zero network calls, instant playback on Android WebView.
+ * Lightweight offline audio & haptics synthesizer using Web Audio API + @capacitor/haptics.
+ * Zero external audio files, zero network calls, instant playback on Android/iOS/Web.
  */
 
 const MUTE_KEY = 'laylat_almafia_muted_v1';
+const HAPTICS_KEY = 'laylat_almafia_haptics_v1';
+const AMBIENCE_KEY = 'laylat_almafia_ambience_v1';
 
 let audioCtx: AudioContext | null = null;
 
@@ -37,12 +41,67 @@ export function setSoundMuted(muted: boolean): void {
   } catch {
     // ignore
   }
-  if (muted) {
+}
+
+export function isHapticsEnabled(): boolean {
+  try {
+    return localStorage.getItem(HAPTICS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setHapticsEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(HAPTICS_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function isAmbienceEnabled(): boolean {
+  try {
+    return localStorage.getItem(AMBIENCE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setAmbienceEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(AMBIENCE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+  if (!enabled) {
     stopNightAmbience();
   }
 }
 
-export function vibrate(pattern: number | number[] = 14): void {
+export function triggerHaptic(
+  level: 'light' | 'medium' | 'success' | 'warning' = 'light'
+): void {
+  if (!isHapticsEnabled()) return;
+  try {
+    if (level === 'light') {
+      Haptics.impact({ style: ImpactStyle.Light }).catch(() => fallbackVibrate(12));
+    } else if (level === 'medium') {
+      Haptics.impact({ style: ImpactStyle.Medium }).catch(() => fallbackVibrate(22));
+    } else if (level === 'success') {
+      Haptics.notification({ type: NotificationType.Success }).catch(() =>
+        fallbackVibrate([16, 32, 24])
+      );
+    } else {
+      Haptics.notification({ type: NotificationType.Warning }).catch(() =>
+        fallbackVibrate([24, 40, 24])
+      );
+    }
+  } catch {
+    fallbackVibrate(level === 'light' ? 12 : 22);
+  }
+}
+
+function fallbackVibrate(pattern: number | number[]): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(pattern);
@@ -80,48 +139,57 @@ function playTone(
     osc.start(start);
     osc.stop(end + 0.02);
   } catch {
-    // ignore audio playback restrictions
+    // ignore
   }
 }
 
 export function playCardPeek(): void {
-  vibrate(12);
+  triggerHaptic('light');
   playTone(320, 90, 'triangle', 0.06, 0);
   playTone(460, 110, 'sine', 0.05, 45);
 }
 
 export function playConfirm(): void {
-  vibrate(10);
+  triggerHaptic('light');
   playTone(420, 70, 'sine', 0.05, 0);
 }
 
+export function playCountdownTick(): void {
+  triggerHaptic('light');
+  playTone(540, 55, 'sine', 0.045, 0);
+}
+
 export function playMorning(): void {
-  vibrate([18, 40, 18]);
+  triggerHaptic('medium');
   playTone(392, 220, 'triangle', 0.07, 0);
   playTone(493.88, 240, 'triangle', 0.07, 130);
   playTone(587.33, 320, 'sine', 0.07, 260);
 }
 
 export function playAlert(): void {
-  vibrate([25, 45, 25]);
+  triggerHaptic('warning');
   playTone(260, 180, 'sawtooth', 0.045, 0);
   playTone(210, 240, 'triangle', 0.06, 140);
 }
 
 export function playVictory(): void {
-  vibrate([20, 35, 20, 35, 40]);
+  triggerHaptic('success');
   playTone(392, 160, 'triangle', 0.07, 0);
   playTone(493.88, 160, 'triangle', 0.07, 120);
   playTone(587.33, 180, 'triangle', 0.07, 240);
   playTone(783.99, 360, 'sine', 0.08, 370);
 }
 
-/* Subtle offline ambient night drone (low-pass filtered dark fifth, 0 KB assets) */
-let ambientNodes: { osc1: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null =
-  null;
+/* Subtle offline ambient night audio (soft dark fifth + gentle wind noise, independent of narrator) */
+let ambientNodes: {
+  osc1: OscillatorNode;
+  osc2: OscillatorNode;
+  noise?: AudioBufferSourceNode;
+  gain: GainNode;
+} | null = null;
 
 export function startNightAmbience(): void {
-  if (isSoundMuted() || ambientNodes) return;
+  if (!isAmbienceEnabled() || ambientNodes) return;
   const ctx = getContext();
   if (!ctx) return;
 
@@ -137,19 +205,41 @@ export function startNightAmbience(): void {
     osc2.frequency.setValueAtTime(110.0, ctx.currentTime); // A2
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(220, ctx.currentTime);
+    filter.frequency.setValueAtTime(210, ctx.currentTime);
 
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.022, ctx.currentTime + 1.4);
+    gain.gain.exponentialRampToValueAtTime(0.018, ctx.currentTime + 1.5);
 
     osc1.connect(filter);
     osc2.connect(filter);
+
+    // Subtle low-pass filtered wind texture
+    const bufferSize = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.25;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(320, ctx.currentTime);
+    noiseFilter.Q.setValueAtTime(1.8, ctx.currentTime);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.18, ctx.currentTime);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(filter);
+
     filter.connect(gain);
     gain.connect(ctx.destination);
 
     osc1.start();
     osc2.start();
-    ambientNodes = { osc1, osc2, gain };
+    noise.start();
+    ambientNodes = { osc1, osc2, noise, gain };
   } catch {
     // ignore
   }
@@ -157,7 +247,7 @@ export function startNightAmbience(): void {
 
 export function stopNightAmbience(): void {
   if (!ambientNodes) return;
-  const { osc1, osc2, gain } = ambientNodes;
+  const { osc1, osc2, noise, gain } = ambientNodes;
   ambientNodes = null;
   try {
     const ctx = getContext();
@@ -167,6 +257,7 @@ export function stopNightAmbience(): void {
         try {
           osc1.stop();
           osc2.stop();
+          noise?.stop();
         } catch {
           // ignore
         }
@@ -174,6 +265,7 @@ export function stopNightAmbience(): void {
     } else {
       osc1.stop();
       osc2.stop();
+      noise?.stop();
     }
   } catch {
     // ignore

@@ -197,6 +197,15 @@ export const MicIcon: React.FC<IconProps> = ({ size = 18, className }) => (
   </svg>
 );
 
+export const ShareIcon: React.FC<IconProps> = ({ size = 18, className }) => (
+  <svg {...baseProps(size, className)}>
+    <circle cx="18" cy="5" r="2.5" />
+    <circle cx="6" cy="12" r="2.5" />
+    <circle cx="18" cy="19" r="2.5" />
+    <path d="M8.2 10.8l7.6-4.6M8.2 13.2l7.6 4.6" />
+  </svg>
+);
+
 export const SettingsIcon: React.FC<IconProps> = ({ size = 18, className }) => (
   <svg {...baseProps(size, className)}>
     <circle cx="12" cy="12" r="3" />
@@ -297,6 +306,22 @@ export const RoleCrest: React.FC<{ role: RoleId; size?: number }> = ({
           <circle cx="12" cy="12" r="8.5" />
           <path d="M6.5 6.5l11 11" />
           <path d="M9.5 15h5" />
+        </svg>
+      );
+    case 'muter':
+      return (
+        <svg {...props}>
+          <path d="M4 9v6h3l5 4V5L7 9H4z" />
+          <path d="M16 9l5 6M21 9l-5 6" />
+        </svg>
+      );
+    case 'serial_killer':
+      return (
+        <svg {...props}>
+          <path d="M19 5L9.5 14.5" />
+          <path d="M19 5l-2 7-5-5 7-2z" />
+          <path d="M7.5 12.5l4 4" />
+          <path d="M5 19l4.5-4.5" />
         </svg>
       );
     case 'jester':

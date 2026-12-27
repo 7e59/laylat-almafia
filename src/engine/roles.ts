@@ -32,7 +32,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     teamLabel: 'فريق المواطنين',
     shortDesc: 'يحمي لاعباً واحداً كل ليلة',
     fullDesc:
-      'في كل ليلة تختار لاعباً واحداً لحمايته من محاولة القتل. إذا استهدفته المافيا في الليلة نفسها ينجو من الإقصاء.',
+      'في كل ليلة تختار لاعباً واحداً لحمايته من محاولة القتل. إذا استهدفته المافيا أو القاتل المتسلسل في الليلة نفسها ينجو من الإقصاء.',
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد حمايته هذه الليلة',
@@ -45,11 +45,11 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     teamLabel: 'فريق المواطنين',
     shortDesc: 'يفحص هوية لاعب كل ليلة',
     fullDesc:
-      'في كل ليلة تفحص لاعباً واحداً لمعرفة إن كان ينتمي إلى المافيا أم بريئاً. انتبه: العراب يظهر لك بريئاً.',
+      'في كل ليلة تفحص لاعباً واحداً لمعرفة إن كان خطراً (مافيا أو قاتلاً متسلسلاً) أم بريئاً. انتبه: العراب يظهر لك بريئاً.',
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد التحقيق في هويته',
-    moderatorScript: 'يستيقظ المحقق ويشير إلى لاعب للتحقيق في هويته، ثم يخبره الراوي بالإشارة إن كان مافيا أم بريئاً.',
+    moderatorScript: 'يستيقظ المحقق ويشير إلى لاعب للتحقيق في هويته، ثم يخبره الراوي بالإشارة إن كان خطراً أم بريئاً.',
   },
   bodyguard: {
     id: 'bodyguard',
@@ -58,7 +58,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     teamLabel: 'فريق المواطنين',
     shortDesc: 'يحمي لاعباً ويموت بدلاً عنه',
     fullDesc:
-      'في كل ليلة تختار لاعباً لحراسته. إذا هاجمته المافيا ينجو ذلك اللاعب وتُقصى أنت بدلاً عنه.',
+      'في كل ليلة تختار لاعباً لحراسته. إذا تعرّض للهجوم ليلاً ينجو ذلك اللاعب وتُقصى أنت بدلاً عنه.',
     isSpecial: true,
     hasNightAction: true,
     nightPrompt: 'اختر اللاعب الذي تريد حراسته هذه الليلة',
@@ -88,7 +88,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
   },
   lovers: {
     id: 'lovers',
-    name: 'العاشقان',
+    name: 'العفويين',
     team: 'citizens',
     teamLabel: 'فريق المواطنين',
     shortDesc: 'يربط لاعبين ويخرجان معاً',
@@ -137,6 +137,19 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     nightPrompt: 'اختر اللاعب الذي تريد تعطيل قدرته هذه الليلة',
     moderatorScript: 'يستيقظ المُعطّل ويشير إلى اللاعب الذي يريد تعطيل قدرته الليلية هذه الليلة.',
   },
+  muter: {
+    id: 'muter',
+    name: 'المُخرِس',
+    team: 'mafia',
+    teamLabel: 'فريق المافيا',
+    shortDesc: 'يمنع لاعباً من الكلام في النهار',
+    fullDesc:
+      'أنت من فريق المافيا. في كل ليلة تختار لاعباً يُمنع من الكلام طوال نقاش النهار التالي (يؤشّر بيده فقط)، ولا يمكنك إخراس نفس اللاعب ليلتين متتاليتين.',
+    isSpecial: true,
+    hasNightAction: true,
+    nightPrompt: 'اختر اللاعب الذي ستمنعه من الكلام في النهار التالي',
+    moderatorScript: 'يستيقظ المُخرِس ويشير إلى اللاعب الذي سيُمنع من الكلام طوال نقاش النهار التالي.',
+  },
   jester: {
     id: 'jester',
     name: 'المهرج',
@@ -161,6 +174,20 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     nightPrompt: 'اختر اللاعب الذي تراهن على إقصائه بالتصويت',
     moderatorScript: 'في الليلة الأولى فقط، يستيقظ المراهن ويشير إلى اللاعب الذي يراهن على إقصائه بالتصويت.',
   },
+  serial_killer: {
+    id: 'serial_killer',
+    name: 'القاتل المتسلسل',
+    team: 'neutral',
+    teamLabel: 'طرف ثالث منفرد',
+    shortDesc: 'يقتل لاعباً كل ليلة ويفوز وحده',
+    fullDesc:
+      'أنت طرف ثالث ضد المافيا والمواطنين معاً. تختار ضحية كل ليلة، وتظهر للمحقق كخطر، وتفوز وحدك إذا بقيت حياً مع لاعب واحد فقط أو كنت الناجي الأخير.',
+    isSpecial: true,
+    hasNightAction: true,
+    minPlayers: 6,
+    nightPrompt: 'اختر ضحيتك لهذه الليلة',
+    moderatorScript: 'يستيقظ القاتل المتسلسل وحده ويشير إلى ضحيته لهذه الليلة.',
+  },
 };
 
 export const SPECIAL_ROLE_ORDER: SpecialRoleId[] = [
@@ -173,8 +200,10 @@ export const SPECIAL_ROLE_ORDER: SpecialRoleId[] = [
   'godfather',
   'spy',
   'silencer',
+  'muter',
   'jester',
   'gambler',
+  'serial_killer',
 ];
 
 export const ALL_ROLE_ORDER: RoleId[] = [

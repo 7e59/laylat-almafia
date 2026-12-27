@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { playAlert } from '../../audio/soundEngine';
-import type { Player } from '../../engine/types';
+import { playAlert, playConfirm, playCountdownTick } from '../../audio/soundEngine';
+import type { ChaosEvent, Player } from '../../engine/types';
 import { TopBar } from '../components/TopBar';
 import { ChatIcon, ClockIcon, SkullIcon, SunIcon } from '../icons/Icons';
 
 interface DiscussionScreenProps {
   round: number;
   players: Player[];
+  mutedPlayerIdToday: string | null;
+  chaosEvent: ChaosEvent | null;
   discussionSeconds: number;
   onStartVoting: () => void;
   onExit: () => void;
@@ -23,13 +25,39 @@ type SuspicionMark = 'none' | 'suspect' | 'clear';
 export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
   round,
   players,
+  mutedPlayerIdToday,
+  chaosEvent,
   discussionSeconds,
   onStartVoting,
   onExit,
 }) => {
-  const [remaining, setRemaining] = useState(discussionSeconds);
-  const [running, setRunning] = useState(discussionSeconds > 0);
+  const effectiveInitialSec =
+    chaosEvent?.id === 'quick_trial' && discussionSeconds > 0
+      ? Math.max(30, Math.floor(discussionSeconds / 2))
+      : discussionSeconds;
+
+  const [remaining, setRemaining] = useState(effectiveInitialSec);
+  const [running, setRunning] = useState(effectiveInitialSec > 0);
   const [marks, setMarks] = useState<Record<string, SuspicionMark>>({});
+  const [defenseTarget, setDefenseTarget] = useState<Player | null>(null);
+  const [defenseRemaining, setDefenseRemaining] = useState(0);
+
+  useEffect(() => {
+    if (!defenseTarget || defenseRemaining <= 0) return;
+    const id = window.setInterval(() => {
+      setDefenseRemaining((prev) => {
+        if (prev <= 1) {
+          playAlert();
+          return 0;
+        }
+        if (prev <= 6) {
+          playCountdownTick();
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [defenseTarget, defenseRemaining]);
 
   const cycleMark = (playerId: string) => {
     setMarks((prev) => {
@@ -49,7 +77,11 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
           playAlert();
           return 0;
         }
-        return prev - 1;
+        const next = prev - 1;
+        if (next <= 10 && next > 0) {
+          playCountdownTick();
+        }
+        return next;
       });
     }, 1000);
     return () => window.clearInterval(id);
@@ -84,12 +116,57 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
           </p>
         </div>
 
-        {discussionSeconds > 0 && (
-          <div className="timer-box">
+        {chaosEvent && (
+          <div className="surface-card brass-tint" style={{ padding: '10px 14px' }}>
+            <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--brass)' }}>
+              حدث اليوم: {chaosEvent.title}
+            </div>
+            <span className="text-muted">{chaosEvent.description}</span>
+          </div>
+        )}
+
+        {defenseTarget && (
+          <div className="surface-card accent-tint row-between" style={{ padding: '12px 14px' }}>
+            <div className="stack-xs" style={{ gap: 2 }}>
+              <span style={{ fontWeight: 600, fontSize: 14, color: '#f08a8a' }}>
+                وقت الدفاع: <bdi>{defenseTarget.name}</bdi>
+              </span>
+              <span className="text-muted">
+                {defenseRemaining > 0 ? 'يتكلم وحده الآن' : 'انتهى وقت الدفاع'}
+              </span>
+            </div>
+            <div className="row-center">
+              <span className="timer-value low tabular" dir="ltr" style={{ fontSize: 22 }}>
+                {defenseRemaining}s
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ minHeight: 34, paddingInline: 10, fontSize: 12 }}
+                onClick={() => {
+                  setDefenseTarget(null);
+                  setDefenseRemaining(0);
+                }}
+              >
+                إنهاء
+              </button>
+            </div>
+          </div>
+        )}
+
+        {effectiveInitialSec > 0 && (
+          <div
+            className="timer-box"
+            style={
+              remaining > 0 && remaining <= 10
+                ? { borderColor: 'var(--accent-border)', backgroundColor: 'var(--accent-soft)' }
+                : undefined
+            }
+          >
             <div className="row-center">
               <ClockIcon size={18} />
               <span
-                className={`timer-value ${remaining <= 20 ? 'low' : ''}`}
+                className={`timer-value ${remaining <= 10 ? 'low' : ''}`}
                 dir="ltr"
               >
                 {formatSeconds(remaining)}
@@ -99,16 +176,28 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
               <button
                 type="button"
                 className="btn btn-ghost"
-                style={{ minHeight: 36, paddingInline: 12, fontSize: 13 }}
-                onClick={() => setRunning((r) => !r)}
-                disabled={remaining === 0}
+                style={{ minHeight: 36, paddingInline: 10, fontSize: 13 }}
+                onClick={() => {
+                  playConfirm();
+                  setRemaining((prev) => prev + 30);
+                  setRunning(true);
+                }}
               >
-                {running ? 'إيقاف مؤقت' : 'استئناف'}
+                +30 ث
               </button>
               <button
                 type="button"
                 className="btn btn-ghost"
-                style={{ minHeight: 36, paddingInline: 12, fontSize: 13 }}
+                style={{ minHeight: 36, paddingInline: 10, fontSize: 13 }}
+                onClick={() => setRunning((r) => !r)}
+                disabled={remaining === 0}
+              >
+                {running ? 'إيقاف' : 'استئناف'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ minHeight: 36, paddingInline: 10, fontSize: 13 }}
                 onClick={() => {
                   setRemaining(discussionSeconds);
                   setRunning(true);
@@ -126,6 +215,7 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
           </span>
           {players.map((p) => {
             const mark = marks[p.id] ?? 'none';
+            const isMutedToday = mutedPlayerIdToday === p.id && p.alive;
             if (!p.alive) {
               return (
                 <div key={p.id} className="player-row dead">
@@ -148,6 +238,7 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
                 key={p.id}
                 type="button"
                 className="player-row selectable"
+                style={isMutedToday ? { borderColor: 'var(--brass-border)' } : undefined}
                 onClick={() => cycleMark(p.id)}
               >
                 <div className="player-row-start">
@@ -158,12 +249,33 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
                     <bdi>{p.name}</bdi>
                   </span>
                 </div>
-                {mark === 'suspect' && (
-                  <span className="team-tag mafia">مشتبه به</span>
-                )}
-                {mark === 'clear' && (
-                  <span className="team-tag citizens">بريء</span>
-                )}
+                <div className="row-center">
+                  {isMutedToday && (
+                    <span className="team-tag neutral">مُخرَس هذا النهار</span>
+                  )}
+                  {mark === 'suspect' && (
+                    <span className="team-tag mafia">مشتبه به</span>
+                  )}
+                  {mark === 'clear' && (
+                    <span className="team-tag citizens">بريء</span>
+                  )}
+                  {!isMutedToday && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="btn btn-ghost"
+                      style={{ minHeight: 30, paddingInline: 8, fontSize: 11 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        playConfirm();
+                        setDefenseTarget(p);
+                        setDefenseRemaining(20);
+                      }}
+                    >
+                      دفاع 20ث
+                    </span>
+                  )}
+                </div>
               </button>
             );
           })}

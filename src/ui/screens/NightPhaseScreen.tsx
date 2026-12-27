@@ -33,6 +33,7 @@ interface NightPhaseScreenProps {
   currentAliveIndex: number;
   nightActions: NightActionState;
   lastDoctorTargetId: string | null;
+  lastMutedTargetId: string | null;
   onCompleteTurn: (
     patch: Partial<NightActionState>,
     gamblerBetTargetId?: string
@@ -45,7 +46,16 @@ interface NightPhaseScreenProps {
 }
 
 interface ModeratorStep {
-  id: 'mafia' | 'spy' | 'silencer' | 'doctor' | 'bodyguard' | 'detective' | 'gambler';
+  id:
+    | 'mafia'
+    | 'spy'
+    | 'silencer'
+    | 'muter'
+    | 'serial_killer'
+    | 'doctor'
+    | 'bodyguard'
+    | 'detective'
+    | 'gambler';
   roleId: RoleId;
   title: string;
   script: string;
@@ -60,6 +70,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   currentAliveIndex,
   nightActions,
   lastDoctorTargetId,
+  lastMutedTargetId,
   onCompleteTurn,
   onCompleteModeratorNight,
   onExit,
@@ -101,6 +112,27 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         script: ROLES.silencer.moderatorScript ?? '',
         actorNames: silencer.name,
         optional: true,
+      });
+    }
+    const muter = alivePlayers.find((p) => p.role === 'muter');
+    if (muter) {
+      steps.push({
+        id: 'muter',
+        roleId: 'muter',
+        title: 'استيقاظ المُخرِس',
+        script: ROLES.muter.moderatorScript ?? '',
+        actorNames: muter.name,
+        optional: true,
+      });
+    }
+    const sk = alivePlayers.find((p) => p.role === 'serial_killer');
+    if (sk) {
+      steps.push({
+        id: 'serial_killer',
+        roleId: 'serial_killer',
+        title: 'استيقاظ القاتل المتسلسل',
+        script: ROLES.serial_killer.moderatorScript ?? '',
+        actorNames: sk.name,
       });
     }
     const doctor = alivePlayers.find((p) => p.role === 'doctor');
@@ -252,6 +284,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         ? modActions.spyTargetId
         : step.id === 'silencer'
         ? modActions.silencerTargetId
+        : step.id === 'muter'
+        ? modActions.muterTargetId
+        : step.id === 'serial_killer'
+        ? modActions.serialKillerTargetId
         : step.id === 'doctor'
         ? modActions.doctorTargetId
         : step.id === 'bodyguard'
@@ -272,6 +308,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         }
       } else if (step.id === 'silencer') {
         setModActions((prev) => ({ ...prev, silencerTargetId: id }));
+      } else if (step.id === 'muter') {
+        setModActions((prev) => ({ ...prev, muterTargetId: id }));
+      } else if (step.id === 'serial_killer') {
+        setModActions((prev) => ({ ...prev, serialKillerTargetId: id }));
       } else if (step.id === 'doctor') {
         setModActions((prev) => ({ ...prev, doctorTargetId: id }));
       } else if (step.id === 'bodyguard') {
@@ -315,7 +355,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                 <span style={{ fontWeight: 600 }}>{step.title}</span>
               </div>
               <span className="text-muted tabular">
-                {modStepIdx + 1} / {moderatorSteps.length}
+                {modStepIdx + 1} من {moderatorSteps.length}
               </span>
             </div>
             <p className="text-secondary" style={{ margin: 0 }}>
@@ -354,15 +394,20 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                   : currentSingleSelection === p.id;
               const doctorBlocked =
                 step.id === 'doctor' &&
-                settings.preventConsecutiveDoctorSave &&
-                lastDoctorTargetId === p.id;
+                ((settings.preventConsecutiveDoctorSave &&
+                  lastDoctorTargetId === p.id) ||
+                  (!settings.allowDoctorSelfSave && p.role === 'doctor'));
+              const muterBlocked =
+                step.id === 'muter' && lastMutedTargetId === p.id;
+              const skSelf = step.id === 'serial_killer' && p.role === 'serial_killer';
+              const blocked = doctorBlocked || muterBlocked || skSelf;
               return (
                 <button
                   key={p.id}
                   type="button"
-                  disabled={doctorBlocked}
+                  disabled={blocked}
                   className={`player-row selectable ${isSelected ? 'selected' : ''}`}
-                  style={doctorBlocked ? { opacity: 0.45 } : undefined}
+                  style={blocked ? { opacity: 0.45 } : undefined}
                   onClick={() =>
                     step.id === 'mafia'
                       ? toggleModMafiaTarget(p.id)
@@ -373,7 +418,9 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                     <bdi>{p.name}</bdi>
                   </span>
                   {doctorBlocked ? (
-                    <span className="text-muted">حُمِيَ الليلة الماضية</span>
+                    <span className="text-muted">غير متاح</span>
+                  ) : muterBlocked ? (
+                    <span className="text-muted">أُخرِس الليلة الماضية</span>
                   ) : (
                     isSelected && <CheckIcon size={18} />
                   )}
@@ -700,7 +747,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                       : 'اختر الضحية لهذه الليلة'}
                   </h2>
                   <p className="text-secondary" style={{ margin: 0 }}>
-                    المحدد: {selectedTargets.length} / {maxKillsAllowed}
+                    المحدد: {selectedTargets.length} من {maxKillsAllowed}
                   </p>
                 </div>
 
@@ -974,13 +1021,136 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
               </>
             )}
 
+            {/* Muter (Mafia team — mutes 1 player during next day) */}
+            {currentPlayer.role === 'muter' && (
+              <>
+                {teammates.length > 0 && (
+                  <div className="surface-card accent-tint" style={{ padding: 12 }}>
+                    <span className="text-muted" style={{ color: '#e46b6b' }}>
+                      فريقك:{' '}
+                    </span>
+                    <span style={{ fontSize: 14 }}>
+                      {teammates.map((t, i) => (
+                        <span key={t.id}>
+                          {i > 0 ? '، ' : ''}
+                          <bdi>{t.name}</bdi> ({ROLES[t.role].name}
+                          {t.alive ? '' : ' — مُقصى'})
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                )}
+
+                <div className="stack-xs">
+                  <h2 className="heading-lg">اختر لاعباً لإخراسه نهاراً</h2>
+                  <p className="text-secondary" style={{ margin: 0 }}>
+                    يُمنع من الكلام طوال نقاش النهار التالي (لا يمكن تكرار نفس اللاعب ليلتين متتاليتين)
+                  </p>
+                </div>
+
+                <div className="stack-xs">
+                  {nonMafiaAlive.map((p) => {
+                    const blocked = lastMutedTargetId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={blocked}
+                        className={`player-row selectable ${
+                          singleTarget === p.id ? 'selected' : ''
+                        }`}
+                        style={blocked ? { opacity: 0.45 } : undefined}
+                        onClick={() => setSingleTarget(p.id)}
+                      >
+                        <span className="player-name">
+                          <bdi>{p.name}</bdi>
+                        </span>
+                        {blocked ? (
+                          <span className="text-muted">أُخرِس الليلة الماضية</span>
+                        ) : (
+                          singleTarget === p.id && <CheckIcon size={18} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="screen-footer">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full"
+                    disabled={!singleTarget}
+                    onClick={() =>
+                      finishTurn({
+                        muterTargetId: singleTarget ?? undefined,
+                        ...(nightActions.mafiaTargets.length === 0 && singleTarget
+                          ? { mafiaTargets: [singleTarget] }
+                          : {}),
+                      })
+                    }
+                  >
+                    تأكيد الإخراس وتمرير الجهاز
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* Serial Killer (Neutral independent killer) */}
+            {currentPlayer.role === 'serial_killer' && (
+              <>
+                <div className="stack-xs">
+                  <h2 className="heading-lg">اختر ضحيتك لهذه الليلة</h2>
+                  <p className="text-secondary" style={{ margin: 0 }}>
+                    أنت طرف ثالث ضد المافيا والمواطنين معاً — اختر أي لاعب لإقصائه
+                  </p>
+                </div>
+
+                <div className="stack-xs">
+                  {alivePlayers
+                    .filter((p) => p.id !== currentPlayer.id)
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`player-row selectable ${
+                          singleTarget === p.id ? 'selected' : ''
+                        }`}
+                        onClick={() => setSingleTarget(p.id)}
+                      >
+                        <span className="player-name">
+                          <bdi>{p.name}</bdi>
+                        </span>
+                        {singleTarget === p.id && <CheckIcon size={18} />}
+                      </button>
+                    ))}
+                </div>
+
+                <div className="screen-footer">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full"
+                    disabled={!singleTarget}
+                    onClick={() =>
+                      finishTurn({
+                        serialKillerTargetId: singleTarget ?? undefined,
+                      })
+                    }
+                  >
+                    تأكيد القتل وتمرير الجهاز
+                  </button>
+                </div>
+              </>
+            )}
+
             {/* Doctor */}
             {currentPlayer.role === 'doctor' && (
               <>
                 <div className="stack-xs">
                   <h2 className="heading-lg">اختر لاعباً لحمايته</h2>
                   <p className="text-secondary" style={{ margin: 0 }}>
-                    {settings.preventConsecutiveDoctorSave
+                    {!settings.allowDoctorSelfSave
+                      ? 'لا يمكنك حماية نفسك حسب قوانين الجلسة'
+                      : settings.preventConsecutiveDoctorSave
                       ? 'لا يمكنك حماية نفس اللاعب ليلتين متتاليتين'
                       : 'يمكنك حماية نفسك أو أي لاعب آخر على قيد الحياة'}
                   </p>
@@ -988,9 +1158,12 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
 
                 <div className="stack-xs">
                   {alivePlayers.map((p) => {
-                    const blocked =
+                    const selfBlocked =
+                      !settings.allowDoctorSelfSave && p.id === currentPlayer.id;
+                    const consecBlocked =
                       settings.preventConsecutiveDoctorSave &&
                       lastDoctorTargetId === p.id;
+                    const blocked = selfBlocked || consecBlocked;
                     return (
                       <button
                         key={p.id}
@@ -1006,7 +1179,9 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                           <bdi>{p.name}</bdi>
                           {p.id === currentPlayer.id ? ' (أنت)' : ''}
                         </span>
-                        {blocked ? (
+                        {selfBlocked ? (
+                          <span className="text-muted">غير مسموح</span>
+                        ) : consecBlocked ? (
                           <span className="text-muted">حُمِيَ الليلة الماضية</span>
                         ) : (
                           singleTarget === p.id && <CheckIcon size={18} />

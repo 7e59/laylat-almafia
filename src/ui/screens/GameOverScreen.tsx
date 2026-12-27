@@ -4,17 +4,20 @@ import { APP_CONFIG } from '../../config/app';
 import { computeRoundAwards } from '../../engine/awards';
 import { ROLES } from '../../engine/roles';
 import type { Player, RoundLog, WinnerInfo } from '../../engine/types';
-import type { ScoreboardMap } from '../../storage/persistence';
+import type { GroupStatsMap } from '../../storage/persistence';
+import { computeCumulativeTitles } from '../../storage/persistence';
+import { shareOrDownloadRecapCard } from '../../utils/recapCard';
+import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
 import { TopBar } from '../components/TopBar';
-import { RoleCrest, SkullIcon, TrophyIcon } from '../icons/Icons';
+import { ChevronDownIcon, RoleCrest, ShareIcon, SkullIcon, TrophyIcon } from '../icons/Icons';
 
 interface GameOverScreenProps {
   winner: WinnerInfo;
   players: Player[];
   roundsPlayed: number;
   history: RoundLog[];
-  scoreboard: ScoreboardMap;
-  onResetScoreboard: () => void;
+  groupStats: GroupStatsMap;
+  onResetGroupStats: () => void;
   onPlayAgainSameNames: () => void;
   onEditSettings: () => void;
 }
@@ -24,16 +27,41 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
   players,
   roundsPlayed,
   history,
-  scoreboard,
-  onResetScoreboard,
+  groupStats,
+  onResetGroupStats,
   onPlayAgainSameNames,
   onEditSettings,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [titlesOpen, setTitlesOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
 
   useEffect(() => {
     playVictory();
   }, [winner.title]);
+
+  const awards = computeRoundAwards(players, winner, history);
+
+  const handleShareCard = async () => {
+    setShareStatus('جاري تجهيز البطاقة…');
+    const result = await shareOrDownloadRecapCard({
+      winner,
+      players,
+      roundsPlayed,
+      awards,
+    });
+    playConfirm();
+    if (result === 'shared') {
+      setShareStatus('تمت مشاركة بطاقة النتيجة');
+    } else if (result === 'downloaded') {
+      setShareStatus('تم حفظ صورة النتيجة PNG');
+    } else {
+      await handleCopySummary();
+      setShareStatus('تم نسخ الملخص النصي');
+    }
+    window.setTimeout(() => setShareStatus(null), 2800);
+  };
 
   const handleCopySummary = async () => {
     const lines: string[] = [
@@ -85,12 +113,7 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
       ? 'success-tint'
       : 'brass-tint';
 
-  const rankedScores = Object.entries(scoreboard)
-    .filter(([, wins]) => wins > 0)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8);
-
-  const awards = computeRoundAwards(players, winner, history);
+  const cumulativeTitles = computeCumulativeTitles(groupStats);
 
   return (
     <>
@@ -189,67 +212,75 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           </div>
         </section>
 
-        {/* Dramatic Round Timeline */}
+        {/* Dramatic Round Timeline (Collapsible) */}
         {history.length > 0 && (
           <section className="surface-card stack-sm">
-            <h2 className="section-label">ملخص أحداث الجولات</h2>
-            <div className="stack-sm">
-              {history.map((log) => (
-                <div
-                  key={log.round}
-                  className="stack-xs"
-                  style={{
-                    paddingBottom: 10,
-                    borderBottom: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  <span
-                    className="text-muted tabular"
-                    style={{ color: 'var(--brass)', fontWeight: 600 }}
+            <button
+              type="button"
+              className="row-between"
+              style={{ width: '100%' }}
+              onClick={() => setTimelineOpen((o) => !o)}
+            >
+              <span className="section-label">سجل أحداث الجولة الكامل</span>
+              <ChevronDownIcon
+                size={18}
+                className={timelineOpen ? 'rotated' : undefined}
+              />
+            </button>
+            {timelineOpen && (
+              <div className="stack-sm" style={{ paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                {history.map((log) => (
+                  <div
+                    key={log.round}
+                    className="stack-xs"
+                    style={{
+                      paddingBottom: 10,
+                      borderBottom: '1px solid var(--border-subtle)',
+                    }}
                   >
-                    الجولة {log.round}
-                  </span>
-                  {log.events.map((ev, idx) => (
                     <span
-                      key={idx}
-                      className="text-secondary"
-                      style={{ fontSize: 14 }}
+                      className="text-muted tabular"
+                      style={{ color: 'var(--brass)', fontWeight: 600 }}
                     >
-                      • {ev}
+                      الجولة {log.round}
                     </span>
-                  ))}
-                </div>
-              ))}
-            </div>
+                    {log.events.map((ev, idx) => (
+                      <span
+                        key={idx}
+                        className="text-secondary"
+                        style={{ fontSize: 14 }}
+                      >
+                        • {ev}
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
-        {/* Session Scoreboard */}
-        {rankedScores.length > 0 && (
+        {/* Cumulative Group Titles (No Points) */}
+        {cumulativeTitles.length > 0 && (
           <section className="surface-card stack-sm">
             <div className="row-between">
-              <h2 className="section-label">لوحة نقاط الجلسة</h2>
+              <h2 className="section-label">ألقاب الشلة التراكمية</h2>
               <button
                 type="button"
                 className="text-muted"
-                onClick={onResetScoreboard}
+                onClick={() => setTitlesOpen(true)}
               >
-                تصفير النقاط
+                التفاصيل والتصفير
               </button>
             </div>
             <div className="stack-xs">
-              {rankedScores.map(([name, wins], idx) => (
-                <div key={name} className="row-between" style={{ fontSize: 14 }}>
-                  <div className="row-center">
-                    <span className="seat-badge" style={{ width: 26, height: 26, fontSize: 12 }}>
-                      {idx + 1}
-                    </span>
-                    <span>
-                      <bdi>{name}</bdi>
-                    </span>
-                  </div>
-                  <span className="text-secondary tabular">
-                    {wins} {wins === 1 ? 'فوز' : 'انتصارات'}
+              {cumulativeTitles.map((entry) => (
+                <div key={entry.title} className="row-between" style={{ fontSize: 14 }}>
+                  <span style={{ fontWeight: 600, color: 'var(--brass)' }}>
+                    {entry.title}
+                  </span>
+                  <span>
+                    <bdi>{entry.playerName}</bdi>
                   </span>
                 </div>
               ))}
@@ -261,26 +292,45 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           <button
             type="button"
             className="btn btn-primary btn-full"
-            onClick={onPlayAgainSameNames}
+            onClick={handleShareCard}
           >
-            لعب جولة جديدة بنفس الأسماء
+            <ShareIcon size={18} />
+            <span>{shareStatus ?? 'مشاركة نتيجة الجولة'}</span>
           </button>
           <button
             type="button"
             className="btn btn-secondary btn-full"
-            onClick={handleCopySummary}
+            onClick={onPlayAgainSameNames}
           >
-            {copied ? 'تم نسخ ملخص الجولة' : 'نسخ ملخص الجولة للمشاركة'}
+            لعب جولة جديدة بنفس الأسماء
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-full"
-            onClick={onEditSettings}
-          >
-            تعديل الإعدادات
-          </button>
+          <div className="row-between">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ flex: 1, minHeight: 42, fontSize: 14 }}
+              onClick={handleCopySummary}
+            >
+              {copied ? 'تم النسخ' : 'نسخ نصي'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ flex: 1, minHeight: 42, fontSize: 14 }}
+              onClick={onEditSettings}
+            >
+              تعديل الإعدادات
+            </button>
+          </div>
         </div>
       </main>
+
+      <CumulativeTitlesModal
+        open={titlesOpen}
+        stats={groupStats}
+        onReset={onResetGroupStats}
+        onClose={() => setTitlesOpen(false)}
+      />
     </>
   );
 };

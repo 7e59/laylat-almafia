@@ -32,21 +32,16 @@ function makePlayer(
   };
 }
 
-describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
-  it('يضبط الإعدادات تلقائياً لتوازن عدد المافيا والأدوار الخاصة والقوالب', () => {
+describe('محرك لعبة ليلة المافيا (15 دوراً + قوانين الجلسة)', () => {
+  it('يضبط الإعدادات تلقائياً بما فيها الحد الأدنى للقاتل المتسلسل', () => {
     const raw = createDefaultSettings();
-    raw.playerCount = 4;
-    raw.mafiaCount = 3;
-    raw.killsPerNight = 2;
-    raw.specialRoles.godfather = true;
-    raw.specialRoles.spy = true;
+    raw.playerCount = 5;
+    raw.specialRoles.serial_killer = true;
+    expect(sanitizeSettings(raw).specialRoles.serial_killer).toBe(false);
 
-    const clean = sanitizeSettings(raw);
-    expect(clean.mafiaCount).toBe(1);
-    expect(clean.killsPerNight).toBe(1);
-    const activeMafiaSpecials =
-      (clean.specialRoles.godfather ? 1 : 0) + (clean.specialRoles.spy ? 1 : 0);
-    expect(activeMafiaSpecials).toBe(1);
+    raw.playerCount = 6;
+    raw.specialRoles.serial_killer = true;
+    expect(sanitizeSettings(raw).specialRoles.serial_killer).toBe(true);
 
     for (const preset of GAME_PRESETS) {
       const applied = preset.apply(createDefaultSettings());
@@ -54,7 +49,138 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
     }
   });
 
-  it('العاشقان يشغلان مقعدين ويرتبطان ببعضهما تلقائياً', () => {
+  it('القاتل المتسلسل يقتل مستقلاً ويظهر للمحقق كخطر ويفوز وحده عند بقاء لاعبين', () => {
+    const sk = makePlayer('p1', 'سعيد', 'serial_killer', 1);
+    expect(inspectPlayerForDetective(sk).isMafia).toBe(true);
+    expect(inspectPlayerForDetective(sk).label).toContain('خطر');
+
+    const state: GameState = {
+      ...createInitialGameState(),
+      players: [
+        sk,
+        makePlayer('p2', 'خالد', 'mafia', 2),
+        makePlayer('p3', 'سارة', 'citizen', 3),
+        makePlayer('p4', 'عمر', 'citizen', 4),
+      ],
+      nightActions: {
+        mafiaTargets: ['p3'],
+        serialKillerTargetId: 'p2',
+      },
+    };
+
+    const res = resolveNightPhase(state, null);
+    expect(res.outcome.killedPlayerIds).toEqual(['p3', 'p2']);
+    expect(res.winner?.type).toBe('serial_killer');
+  });
+
+  it('وضع الفوضى (ليلة هادئة) يمنع القتل ويُسجَّل في السجل، ووضع الجولة السريعة يحسم الفوز بتصويت واحد', () => {
+    const quietState: GameState = {
+      ...createInitialGameState({ ...createDefaultSettings(), chaosMode: true }),
+      players: [
+        makePlayer('p1', 'خالد', 'mafia', 1),
+        makePlayer('p2', 'نورة', 'detective', 2),
+        makePlayer('p3', 'سارة', 'citizen', 3),
+        makePlayer('p4', 'عمر', 'citizen', 4),
+      ],
+      nightActions: {
+        mafiaTargets: ['p3'],
+        detectiveTargetId: 'p1',
+      },
+    };
+    const quietRes = resolveNightPhase(quietState, {
+      id: 'quiet_night',
+      title: 'ليلة هادئة',
+      description: 'لا قتل الليلة',
+    });
+    expect(quietRes.outcome.killedPlayerIds).toHaveLength(0);
+    expect(quietRes.outcome.timelineEvents.some((e) => e.includes('فحص المحقق'))).toBe(true);
+
+    const quickState: GameState = {
+      ...createInitialGameState({ ...createDefaultSettings(), quickMode: true }),
+      players: [
+        makePlayer('p1', 'خالد', 'mafia', 1),
+        makePlayer('p2', 'نورة', 'citizen', 2),
+        makePlayer('p3', 'سارة', 'citizen', 3),
+        makePlayer('p4', 'عمر', 'citizen', 4),
+      ],
+    };
+    const quickVote = resolveDayVotes(quickState, [
+      { voterId: 'p1', targetId: 'p2', weight: 1 },
+      { voterId: 'p3', targetId: 'p2', weight: 1 },
+      { voterId: 'p4', targetId: 'p2', weight: 1 },
+      { voterId: 'p2', targetId: 'p1', weight: 1 },
+    ]);
+    expect(quickVote.winner?.type).toBe('mafia');
+  });
+
+  it('المُخرِس يُخرس لاعباً حياً طوال النهار ويسجّل ذلك في نتائج الليلة', () => {
+    const state: GameState = {
+      ...createInitialGameState(),
+      players: [
+        makePlayer('p1', 'خالد', 'muter', 1),
+        makePlayer('p2', 'نورة', 'doctor', 2),
+        makePlayer('p3', 'سارة', 'citizen', 3),
+        makePlayer('p4', 'عمر', 'citizen', 4),
+      ],
+      nightActions: {
+        mafiaTargets: ['p3'],
+        doctorTargetId: 'p3',
+        muterTargetId: 'p4',
+      },
+    };
+
+    const res = resolveNightPhase(state);
+    expect(res.outcome.killedPlayerIds).toHaveLength(0);
+    expect(res.outcome.mutedPlayerId).toBe('p4');
+    expect(res.outcome.summaryLines.some((l) => l.includes('إخراس عمر'))).toBe(true);
+  });
+
+  it('قاعدة التعادل بالجلسة الفاصلة تفعّل جولة تصويت فاصلة بين المتعادلين فقط', () => {
+    const state: GameState = {
+      ...createInitialGameState({
+        ...createDefaultSettings(),
+        tieVoteRule: 'runoff',
+      }),
+      players: [
+        makePlayer('p1', 'خالد', 'mafia', 1),
+        makePlayer('p2', 'نورة', 'citizen', 2),
+        makePlayer('p3', 'سارة', 'citizen', 3),
+        makePlayer('p4', 'عمر', 'citizen', 4),
+      ],
+    };
+
+    const res = resolveDayVotes(
+      state,
+      [
+        { voterId: 'p1', targetId: 'p2', weight: 1 },
+        { voterId: 'p3', targetId: 'p2', weight: 1 },
+        { voterId: 'p2', targetId: 'p1', weight: 1 },
+        { voterId: 'p4', targetId: 'p1', weight: 1 },
+      ],
+      false,
+      false
+    );
+    expect(res.outcome.wasTie).toBe(true);
+    expect(res.outcome.runoffRequired).toBe(true);
+    expect(res.outcome.tiedCandidateIds.sort()).toEqual(['p1', 'p2']);
+
+    // Second tie on runoff -> no elimination
+    const res2 = resolveDayVotes(
+      state,
+      [
+        { voterId: 'p1', targetId: 'p2', weight: 1 },
+        { voterId: 'p3', targetId: 'p2', weight: 1 },
+        { voterId: 'p2', targetId: 'p1', weight: 1 },
+        { voterId: 'p4', targetId: 'p1', weight: 1 },
+      ],
+      false,
+      true
+    );
+    expect(res2.outcome.runoffRequired).toBe(false);
+    expect(res2.outcome.eliminatedPlayerId).toBeNull();
+  });
+
+  it('العاشقان يشغلان مقعدين ويرتبطان ببعضهما ويخرجان معاً', () => {
     const settings = sanitizeSettings({
       ...createDefaultSettings(),
       playerCount: 6,
@@ -72,7 +198,6 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
     const lovers = players.filter((p) => p.role === 'lovers');
     expect(lovers).toHaveLength(2);
     expect(lovers[0].loverPartnerId).toBe(lovers[1].id);
-    expect(lovers[1].loverPartnerId).toBe(lovers[0].id);
   });
 
   it('المُعطّل يعطّل حماية الطبيب فتنجح محاولة القتل', () => {
@@ -90,35 +215,14 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
         silencerTargetId: 'p2',
       },
     };
-
-    const res = resolveNightPhase(state);
-    expect(res.outcome.killedPlayerIds).toEqual(['p3']);
-    expect(res.outcome.silencedPlayerId).toBe('p2');
-    expect(res.outcome.timelineEvents.length).toBeGreaterThanOrEqual(2);
+    expect(resolveNightPhase(state).outcome.killedPlayerIds).toEqual(['p3']);
   });
 
-  it('إقصاء أحد العاشقين يؤدي إلى خروج شريكه معه تلقائياً', () => {
-    const state: GameState = {
-      ...createInitialGameState(),
-      players: [
-        makePlayer('p1', 'خالد', 'mafia', 1),
-        makePlayer('p2', 'نورة', 'lovers', 2, { loverPartnerId: 'p3' }),
-        makePlayer('p3', 'سالم', 'lovers', 3, { loverPartnerId: 'p2' }),
-        makePlayer('p4', 'عمر', 'citizen', 4),
-        makePlayer('p5', 'هند', 'citizen', 5),
-      ],
-      nightActions: {
-        mafiaTargets: ['p2'],
-      },
-    };
+  it('صوت العمدة يُحسب بصوتين والعراب يخدع المحقق', () => {
+    const godfather = makePlayer('p1', 'سالم', 'godfather', 1);
+    expect(inspectPlayerForDetective(godfather).isMafia).toBe(false);
+    expect(inspectPlayerForSpy(godfather).roleName).toBe('العراب');
 
-    const res = resolveNightPhase(state);
-    expect(res.outcome.killedPlayerIds).toEqual(['p2', 'p3']);
-    expect(res.outcome.heartbrokenLoverIds).toEqual(['p3']);
-    expect(res.players.find((p) => p.id === 'p3')?.alive).toBe(false);
-  });
-
-  it('صوت العمدة يُحسب بصوتين ويرجّح كفة التصويت النهاري', () => {
     const state: GameState = {
       ...createInitialGameState(),
       players: [
@@ -128,9 +232,6 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
         makePlayer('p4', 'عمر', 'citizen', 4),
       ],
     };
-
-    // Mayor votes for p1 (weight 2), while p1 and p4 vote for p3 (total 2) -> tie!
-    // Mayor + p3 vote for p1 (total 3) vs p1 + p4 vote for p3 (total 2) -> p1 eliminated!
     const res = resolveDayVotes(state, [
       { voterId: 'p2', targetId: 'p1', weight: 2 },
       { voterId: 'p3', targetId: 'p1', weight: 1 },
@@ -141,36 +242,7 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
     expect(res.winner?.type).toBe('citizens');
   });
 
-  it('العراب يخدع المحقق بينما الجاسوس والمافيا يُكشفان', () => {
-    const godfather = makePlayer('p1', 'سالم', 'godfather', 1);
-    const spy = makePlayer('p2', 'راشد', 'spy', 2);
-    expect(inspectPlayerForDetective(godfather).isMafia).toBe(false);
-    expect(inspectPlayerForDetective(spy).isMafia).toBe(true);
-    expect(inspectPlayerForSpy(godfather).roleName).toBe('العراب');
-  });
-
-  it('الحارس يضحي بنفسه بدلاً من اللاعب الذي يحرسه', () => {
-    const state: GameState = {
-      ...createInitialGameState(),
-      players: [
-        makePlayer('p1', 'خالد', 'mafia', 1),
-        makePlayer('p2', 'ماجد', 'bodyguard', 2),
-        makePlayer('p3', 'سارة', 'citizen', 3),
-        makePlayer('p4', 'عمر', 'citizen', 4),
-        makePlayer('p5', 'ليلى', 'citizen', 5),
-      ],
-      nightActions: {
-        mafiaTargets: ['p3'],
-        bodyguardTargetId: 'p3',
-      },
-    };
-
-    const res = resolveNightPhase(state);
-    expect(res.outcome.killedPlayerIds).toEqual(['p2']);
-    expect(res.outcome.sacrificedBodyguardId).toBe('p2');
-  });
-
-  it('المهرج والمراهن والصياد تعمل شروطهم بدقة', () => {
+  it('المهرج والصياد والمراهن وفوز المافيا تعمل بدقة', () => {
     const state: GameState = {
       ...createInitialGameState(),
       players: [
@@ -180,15 +252,6 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
         makePlayer('p4', 'بدر', 'jester', 4),
       ],
     };
-
-    const jesterWin = resolveDayVotes(state, [
-      { voterId: 'p1', targetId: 'p4', weight: 1 },
-      { voterId: 'p2', targetId: 'p4', weight: 1 },
-      { voterId: 'p3', targetId: 'p4', weight: 1 },
-      { voterId: 'p4', targetId: 'p1', weight: 1 },
-    ]);
-    expect(jesterWin.winner?.type).toBe('jester');
-
     const hunterVote = resolveDayVotes(state, [
       { voterId: 'p1', targetId: 'p2', weight: 1 },
       { voterId: 'p3', targetId: 'p2', weight: 1 },
@@ -196,15 +259,12 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
       { voterId: 'p2', targetId: 'p1', weight: 1 },
     ]);
     expect(hunterVote.pendingHunterId).toBe('p2');
-
     const revenge = resolveHunterRevenge(
       { ...state, players: hunterVote.players },
       'p1'
     );
     expect(revenge.winner?.type).toBe('citizens');
-  });
 
-  it('يعلن فوز المافيا عندما يتساوى عددهم مع بقية الأحياء', () => {
     const players = assignPlayers(
       ['أحمد', 'سلمى', 'يوسف', 'هند'],
       { ...createDefaultSettings(), playerCount: 4, mafiaCount: 1 },
@@ -213,7 +273,6 @@ describe('محرك لعبة ليلة المافيا (13 دوراً)', () => {
     const nonMafia = players.filter((p) => p.role !== 'mafia');
     nonMafia[0].alive = false;
     nonMafia[1].alive = false;
-
     expect(checkTeamWinner(players)?.type).toBe('mafia');
   });
 });

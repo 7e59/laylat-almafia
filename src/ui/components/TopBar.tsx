@@ -9,6 +9,7 @@ interface TopBarProps {
   startSlot?: React.ReactNode;
   endSlot?: React.ReactNode;
   showSoundToggle?: boolean;
+  borderless?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -18,6 +19,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   startSlot,
   endSlot,
   showSoundToggle = true,
+  borderless = false,
 }) => {
   const [muted, setMuted] = useState(() => isSoundMuted());
 
@@ -28,7 +30,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="top-bar">
+    <header className={`top-bar ${borderless ? 'borderless' : ''}`}>
       <div className="top-bar-slot">
         {onBack && (
           <button

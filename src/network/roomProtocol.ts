@@ -1,4 +1,5 @@
 import type {
+  ChaosEvent,
   DayVoteOutcome,
   GameSettings,
   NightOutcome,
@@ -22,7 +23,9 @@ export type RoomStage =
 export type NightRoleStepId =
   | 'mafia'
   | 'silencer'
+  | 'muter'
   | 'spy'
+  | 'serial_killer'
   | 'doctor'
   | 'bodyguard'
   | 'detective'
@@ -36,7 +39,8 @@ export interface PublicPlayerView {
   isHost: boolean;
   connected: boolean;
   eliminatedRound?: number;
-  revealedRole?: RoleId; // Only populated when dead + revealEliminatedRole OR game_over
+  revealedRole?: RoleId;
+  revealedLastWill?: string;
 }
 
 export interface PrivateRolePayload {
@@ -45,17 +49,41 @@ export interface PrivateRolePayload {
   loverPartner?: { id: string; name: string };
 }
 
+export interface GhostRoleEntry {
+  id: string;
+  name: string;
+  role: RoleId;
+  alive: boolean;
+}
+
+export interface DeadChatMessage {
+  id: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+}
+
+export interface DefenseTimerState {
+  playerId: string;
+  playerName: string;
+  endsAt: number;
+}
+
 export interface RoomPublicSnapshot {
   roomCode: string;
   stage: RoomStage;
   round: number;
   settings: GameSettings;
   players: PublicPlayerView[];
-  /** Currently active night step (if stage === 'night') */
   activeNightStep: NightRoleStepId | null;
   narratorCaption: string;
   discussionEndsAt: number | null;
+  defenseTimer: DefenseTimerState | null;
+  activeChaosEvent: ChaosEvent | null;
   lastDoctorTargetId: string | null;
+  lastMutedTargetId: string | null;
+  mutedPlayerIdToday: string | null;
+  runoffCandidateIds: string[] | null;
   lastNightOutcome: NightOutcome | null;
   lastVoteOutcome: DayVoteOutcome | null;
   pendingHunterId: string | null;
@@ -76,7 +104,10 @@ export type ClientToHostMsg =
       spyChoice?: SpyNightChoice;
     }
   | { type: 'cast_vote'; targetId: string | null }
-  | { type: 'hunter_shoot'; targetId: string };
+  | { type: 'hunter_shoot'; targetId: string }
+  | { type: 'set_last_will'; text: string }
+  | { type: 'ghost_unlock' }
+  | { type: 'dead_chat'; text: string };
 
 /** Messages sent from Host -> Client */
 export type HostToClientMsg =
@@ -84,4 +115,12 @@ export type HostToClientMsg =
   | { type: 'state'; snapshot: RoomPublicSnapshot }
   | { type: 'private_role'; payload: PrivateRolePayload }
   | { type: 'private_feedback'; title: string; detail: string; isAlert?: boolean }
+  | {
+      type: 'ghost_reveal';
+      allRoles: GhostRoleEntry[];
+      liveFeed: string[];
+      deadChat: DeadChatMessage[];
+    }
+  | { type: 'ghost_feed_item'; text: string }
+  | { type: 'dead_chat_msg'; message: DeadChatMessage }
   | { type: 'error'; message: string };

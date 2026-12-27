@@ -1,45 +1,60 @@
 import React, { useState } from 'react';
-import { isSoundMuted, setSoundMuted } from '../../audio/soundEngine';
+import {
+  isAmbienceEnabled,
+  isHapticsEnabled,
+  isSoundMuted,
+  setAmbienceEnabled,
+  setHapticsEnabled,
+  setSoundMuted,
+} from '../../audio/soundEngine';
 import { APP_CONFIG } from '../../config/app';
 import { ALL_ROLE_ORDER, ROLES } from '../../engine/roles';
 import type { RoleId } from '../../engine/types';
-import type { AppTheme, ScoreboardMap } from '../../storage/persistence';
+import type { AppTheme, GroupStatsMap } from '../../storage/persistence';
+import { computeCumulativeTitles } from '../../storage/persistence';
 import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
+import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
 import { RoleModal } from '../components/RoleModal';
 import { TopBar } from '../components/TopBar';
 
 interface HomeScreenProps {
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
-  scoreboard: ScoreboardMap;
-  onResetScoreboard: () => void;
+  groupStats: GroupStatsMap;
+  onResetGroupStats: () => void;
+  hasResumableGame: boolean;
+  onResumeGame: () => void;
+  onDiscardResumableGame: () => void;
   onStartSetup: () => void;
   onOpenRooms: () => void;
 }
 
 const THEME_OPTIONS: { id: AppTheme; label: string; dot: string }[] = [
-  { id: 'crimson', label: 'قرمزي كلاسيكي', dot: '#c83737' },
-  { id: 'midnight', label: 'كحلي ليلي', dot: '#3b6fd8' },
-  { id: 'emerald', label: 'زمردي داكن', dot: '#2f8f63' },
+  { id: 'crimson', label: 'القرمزي والذهبي', dot: '#c83737' },
+  { id: 'moonlight', label: 'ليلة القمر', dot: '#4c7dd6' },
+  { id: 'noir', label: 'نوار كلاسيكي', dot: '#ffffff' },
 ];
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   theme,
   onChangeTheme,
-  scoreboard,
-  onResetScoreboard,
+  groupStats,
+  onResetGroupStats,
+  hasResumableGame,
+  onResumeGame,
+  onDiscardResumableGame,
   onStartSetup,
   onOpenRooms,
 }) => {
   const [showGuide, setShowGuide] = useState(false);
   const [selectedRole, setSelectedRole] = useState<RoleId | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [titlesOpen, setTitlesOpen] = useState(false);
   const [muted, setMuted] = useState(() => isSoundMuted());
+  const [ambienceOn, setAmbienceOn] = useState(() => isAmbienceEnabled());
+  const [hapticsOn, setHapticsOn] = useState(() => isHapticsEnabled());
 
-  const rankedScores = Object.entries(scoreboard)
-    .filter(([, wins]) => wins > 0)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6);
+  const cumulativeTitles = computeCumulativeTitles(groupStats).slice(0, 3);
 
   const toggleSound = () => {
     const next = !muted;
@@ -47,9 +62,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setMuted(next);
   };
 
+  const toggleAmbience = () => {
+    const next = !ambienceOn;
+    setAmbienceEnabled(next);
+    setAmbienceOn(next);
+  };
+
+  const toggleHaptics = () => {
+    const next = !hapticsOn;
+    setHapticsEnabled(next);
+    setHapticsOn(next);
+  };
+
   return (
     <>
       <TopBar
+        borderless
         showSoundToggle={false}
         endSlot={
           <button
@@ -57,6 +85,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="icon-btn"
             onClick={() => {
               setMuted(isSoundMuted());
+              setAmbienceOn(isAmbienceEnabled());
+              setHapticsOn(isHapticsEnabled());
               setPrefsOpen(true);
             }}
             aria-label="إعدادات التطبيق"
@@ -65,35 +95,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
         }
       />
-      <main className="screen" style={{ paddingTop: 24, justifyContent: 'space-between' }}>
-        <div className="stack-md" style={{ alignItems: 'center', textAlign: 'center', marginTop: 12 }}>
-          <div
-            style={{
-              width: 84,
-              height: 84,
-              borderRadius: 20,
-              backgroundColor: 'var(--bg-surface)',
-              border: '1px solid var(--brass-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--brass)',
-            }}
-          >
-            <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-              <path
-                d="M24 6L40 24L24 42L8 24L24 6Z"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              />
-              <path
-                d="M15 24h18"
-                stroke="var(--accent)"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-              <circle cx="24" cy="24" r="4" stroke="currentColor" strokeWidth="1.5" />
-            </svg>
+      <main className="screen" style={{ paddingTop: 12, justifyContent: 'space-between' }}>
+        <div
+          className="stack-md"
+          style={{
+            alignItems: 'center',
+            textAlign: 'center',
+            marginBlock: 'auto',
+            paddingBlock: 24,
+          }}
+        >
+          <div className="home-emblem-wrap">
+            <div
+              style={{
+                position: 'relative',
+                width: 88,
+                height: 88,
+                borderRadius: 20,
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--brass-border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--brass)',
+              }}
+            >
+              <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <path
+                  d="M24 6L40 24L24 42L8 24L24 6Z"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M15 24h18"
+                  stroke="var(--accent)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="24" cy="24" r="4" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+            </div>
           </div>
 
           <div className="stack-xs" style={{ alignItems: 'center' }}>
@@ -106,44 +147,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        {rankedScores.length > 0 && !showGuide && (
-          <section className="surface-card stack-sm" aria-label="لوحة نقاط الجلسة">
+        {hasResumableGame && !showGuide && (
+          <section className="surface-card accent-tint stack-xs" aria-label="استئناف الجولة">
+            <span style={{ fontWeight: 600, fontSize: 15 }}>
+              لديك جولة غير مكتملة محفوظة
+            </span>
+            <div className="row-between">
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1, minHeight: 42, fontSize: 14 }}
+                onClick={onResumeGame}
+              >
+                استئناف الجولة الحالية
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ minHeight: 42, paddingInline: 14, fontSize: 13 }}
+                onClick={onDiscardResumableGame}
+              >
+                بدء جديدة
+              </button>
+            </div>
+          </section>
+        )}
+
+        {cumulativeTitles.length > 0 && !showGuide && (
+          <section className="surface-card stack-sm" aria-label="ألقاب الشلة">
             <div className="row-between">
               <div className="row-center" style={{ color: 'var(--brass)' }}>
                 <TrophyIcon size={18} />
-                <h2 className="section-label">لوحة نقاط الجلسة</h2>
+                <h2 className="section-label">ألقاب الشلة التراكمية</h2>
               </div>
               <button
                 type="button"
                 className="text-muted"
-                onClick={onResetScoreboard}
+                onClick={() => setTitlesOpen(true)}
               >
-                تصفير النقاط
+                عرض الكل
               </button>
             </div>
             <div className="stack-xs">
-              {rankedScores.map(([name, wins], idx) => (
+              {cumulativeTitles.map((entry, idx) => (
                 <div
-                  key={name}
+                  key={entry.title}
                   className="row-between"
                   style={{
                     paddingBlock: 6,
                     borderBottom:
-                      idx < rankedScores.length - 1
+                      idx < cumulativeTitles.length - 1
                         ? '1px solid var(--border-subtle)'
                         : 'none',
                   }}
                 >
-                  <div className="row-center">
-                    <span className="seat-badge" style={{ width: 28, height: 28, fontSize: 12 }}>
-                      {idx + 1}
-                    </span>
-                    <span style={{ fontWeight: 500 }}>
-                      <bdi>{name}</bdi>
-                    </span>
-                  </div>
-                  <span className="text-secondary tabular" style={{ fontSize: 14 }}>
-                    {wins} {wins === 1 ? 'فوز' : 'انتصارات'}
+                  <span style={{ fontWeight: 600, color: 'var(--brass)', fontSize: 14 }}>
+                    {entry.title}
+                  </span>
+                  <span style={{ fontWeight: 500, fontSize: 14 }}>
+                    <bdi>{entry.playerName}</bdi>
                   </span>
                 </div>
               ))}
@@ -232,6 +294,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         <RoleModal roleId={selectedRole} onClose={() => setSelectedRole(null)} />
 
+        <CumulativeTitlesModal
+          open={titlesOpen}
+          stats={groupStats}
+          onReset={onResetGroupStats}
+          onClose={() => setTitlesOpen(false)}
+        />
+
         {prefsOpen && (
           <div
             className="modal-backdrop"
@@ -291,16 +360,50 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
               <div className="rule-row">
                 <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 500 }}>المؤثرات الصوتية</span>
-                  <span className="text-muted">نغمات خفيفة أثناء اللعب والنتائج</span>
+                  <span style={{ fontWeight: 500 }}>المؤثرات الصوتية والراوي</span>
+                  <span className="text-muted">صوت الراوي ونغمات الأحداث والنتائج</span>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={!muted}
-                  aria-label="المؤثرات الصوتية"
+                  aria-label="المؤثرات الصوتية والراوي"
                   className={`switch ${!muted ? 'checked' : ''}`}
                   onClick={toggleSound}
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="stack-xs" style={{ gap: 2 }}>
+                  <span style={{ fontWeight: 500 }}>صوت الخلفية الليلي</span>
+                  <span className="text-muted">أجواء ليلية هادئة أثناء طور الليل</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ambienceOn}
+                  aria-label="صوت الخلفية الليلي"
+                  className={`switch ${ambienceOn ? 'checked' : ''}`}
+                  onClick={toggleAmbience}
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="stack-xs" style={{ gap: 2 }}>
+                  <span style={{ fontWeight: 500 }}>الاهتزاز التفاعلي</span>
+                  <span className="text-muted">اهتزاز خفيف عند كشف البطاقة والتصويت</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hapticsOn}
+                  aria-label="الاهتزاز التفاعلي"
+                  className={`switch ${hapticsOn ? 'checked' : ''}`}
+                  onClick={toggleHaptics}
                 >
                   <span className="switch-thumb" />
                 </button>

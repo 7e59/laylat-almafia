@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import { playConfirm } from '../../audio/soundEngine';
 import type { SavedPlayerGroup } from '../../engine/types';
+import type { GroupStatsMap } from '../../storage/persistence';
+import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
 import { TopBar } from '../components/TopBar';
-import { BookmarkIcon, ShuffleIcon, TrashIcon } from '../icons/Icons';
+import { BookmarkIcon, ShuffleIcon, TrashIcon, TrophyIcon } from '../icons/Icons';
 
 interface PlayersScreenProps {
   names: string[];
   groups: SavedPlayerGroup[];
+  groupStats: GroupStatsMap;
+  onResetGroupStats: () => void;
   onChangeName: (index: number, value: string) => void;
   onShuffleNames: () => void;
   onSaveGroup: (groupName: string) => void;
@@ -19,6 +23,8 @@ interface PlayersScreenProps {
 export const PlayersScreen: React.FC<PlayersScreenProps> = ({
   names,
   groups,
+  groupStats,
+  onResetGroupStats,
   onChangeName,
   onShuffleNames,
   onSaveGroup,
@@ -29,9 +35,11 @@ export const PlayersScreen: React.FC<PlayersScreenProps> = ({
 }) => {
   const [saveOpen, setSaveOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState('');
+  const [titlesOpen, setTitlesOpen] = useState(false);
 
-  const filledCount = names.filter((n) => n.trim().length > 0).length;
-  const allFilled = filledCount === names.length;
+  const isDefaultName = (val: string) =>
+    val.trim() === '' || /^لاعب\s+\d+$/.test(val.trim());
+  const customCount = names.filter((n) => !isDefaultName(n)).length;
 
   const handleSaveSubmit = () => {
     if (!groupTitle.trim()) return;
@@ -47,13 +55,22 @@ export const PlayersScreen: React.FC<PlayersScreenProps> = ({
       <main className="screen" style={{ paddingTop: 16 }}>
         <div className="row-between">
           <span className="text-secondary tabular">
-            {filledCount} / {names.length} لاعب
+            {customCount > 0 ? `${customCount} من ${names.length} أسماء مخصصة` : `${names.length} لاعبين`}
           </span>
           <div className="row-center">
             <button
               type="button"
               className="btn btn-ghost"
-              style={{ minHeight: 36, paddingInline: 12, fontSize: 13 }}
+              style={{ minHeight: 36, paddingInline: 10, fontSize: 13 }}
+              onClick={() => setTitlesOpen(true)}
+            >
+              <TrophyIcon size={15} />
+              <span>الألقاب</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ minHeight: 36, paddingInline: 10, fontSize: 13 }}
               onClick={() => {
                 playConfirm();
                 onShuffleNames();
@@ -65,11 +82,11 @@ export const PlayersScreen: React.FC<PlayersScreenProps> = ({
             <button
               type="button"
               className="btn btn-ghost"
-              style={{ minHeight: 36, paddingInline: 12, fontSize: 13 }}
+              style={{ minHeight: 36, paddingInline: 10, fontSize: 13 }}
               onClick={() => setSaveOpen((p) => !p)}
             >
               <BookmarkIcon size={15} />
-              <span>حفظ المجموعة</span>
+              <span>حفظ</span>
             </button>
           </div>
         </div>
@@ -150,34 +167,42 @@ export const PlayersScreen: React.FC<PlayersScreenProps> = ({
         )}
 
         <div className="stack-sm">
-          {names.map((name, index) => (
-            <div key={index} className="player-input-row">
-              <span className="seat-badge">{index + 1}</span>
-              <input
-                type="text"
-                className="text-input"
-                value={name}
-                maxLength={24}
-                placeholder={`اسم اللاعب ${index + 1}`}
-                aria-label={`اسم اللاعب ${index + 1}`}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => onChangeName(index, e.target.value)}
-              />
-            </div>
-          ))}
+          {names.map((name, index) => {
+            const displayValue = isDefaultName(name) ? '' : name;
+            return (
+              <div key={index} className="player-input-row">
+                <span className="seat-badge">{index + 1}</span>
+                <input
+                  type="text"
+                  className="text-input"
+                  value={displayValue}
+                  maxLength={24}
+                  placeholder={`لاعب ${index + 1}`}
+                  aria-label={`اسم اللاعب ${index + 1}`}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => onChangeName(index, e.target.value)}
+                />
+              </div>
+            );
+          })}
         </div>
 
         <div className="screen-footer">
           <button
             type="button"
             className="btn btn-primary btn-full"
-            disabled={!allFilled}
             onClick={onStartGame}
           >
             ابدأ اللعبة
           </button>
         </div>
       </main>
+      <CumulativeTitlesModal
+        open={titlesOpen}
+        stats={groupStats}
+        onReset={onResetGroupStats}
+        onClose={() => setTitlesOpen(false)}
+      />
     </>
   );
 };

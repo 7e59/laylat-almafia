@@ -16,6 +16,7 @@ interface VotingScreenProps {
   settings: GameSettings;
   players: Player[];
   currentVoterIndex: number;
+  runoffCandidateIds: string[] | null;
   outcome: DayVoteOutcome | null;
   pendingHunterId: string | null;
   onSubmitVote: (targetId: string | null) => void;
@@ -31,6 +32,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
   settings,
   players,
   currentVoterIndex,
+  runoffCandidateIds,
   outcome,
   pendingHunterId,
   onSubmitVote,
@@ -149,7 +151,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
                       className="text-secondary"
                       style={{ margin: '6px 0 0', color: '#f08a8a' }}
                     >
-                      وخرج معه شريكه <bdi>{lover.name}</bdi> (العاشقان)
+                      وخرج معه شريكه <bdi>{lover.name}</bdi> (العفويين)
                     </p>
                   );
                 })}
@@ -212,7 +214,9 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
               className="btn btn-primary btn-full"
               onClick={onContinueAfterVote}
             >
-              {outcome.hunterRevengePending
+              {outcome.runoffRequired
+                ? 'بدء جولة التصويت الفاصلة'
+                : outcome.hunterRevengePending
                 ? 'تنفيذ انتقام الصياد'
                 : 'الانتقال إلى الليلة التالية'}
             </button>
@@ -297,7 +301,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
         title="التصويت"
         startSlot={
           <span className="text-muted tabular">
-            {currentVoterIndex + 1} / {alivePlayers.length}
+            {currentVoterIndex + 1} من {alivePlayers.length}
           </span>
         }
         onExit={onExit}
@@ -339,6 +343,11 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
         ) : (
           <>
             <div className="stack-xs">
+              {runoffCandidateIds && (
+                <div className="surface-card brass-tint" style={{ padding: '8px 12px', fontSize: 13 }}>
+                  جولة تصويت فاصلة بين المتعادلين فقط
+                </div>
+              )}
               <h2 className="heading-lg">
                 من تصوّت لإقصائه يا <bdi>{currentVoter.name}</bdi>؟
               </h2>
@@ -351,7 +360,11 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
 
             <div className="stack-xs">
               {alivePlayers
-                .filter((p) => p.id !== currentVoter.id)
+                .filter((p) => {
+                  if (p.id === currentVoter.id) return false;
+                  if (runoffCandidateIds) return runoffCandidateIds.includes(p.id);
+                  return true;
+                })
                 .map((p) => (
                   <button
                     key={p.id}

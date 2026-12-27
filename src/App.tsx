@@ -10,6 +10,7 @@ import {
   sanitizeSettings,
   shuffle,
 } from './engine/gameEngine';
+import { isMafiaTeam } from './engine/roles';
 import type {
   GameSettings,
   GameState,
@@ -19,20 +20,23 @@ import type {
 } from './engine/types';
 import {
   deletePlayerGroup,
+  loadActiveLocalGame,
+  loadGroupStats,
   loadPlayerGroups,
   loadSavedPlayerNames,
   loadSavedSettings,
   loadSavedTheme,
-  loadScoreboard,
-  recordWinnerScores,
-  resetScoreboard,
+  recordCumulativeGameStats,
+  resetGroupStats,
+  saveActiveLocalGame,
   savePlayerGroup,
   savePlayerNames,
   saveSettings,
   saveTheme,
   type AppTheme,
-  type ScoreboardMap,
+  type GroupStatsMap,
 } from './storage/persistence';
+import { releaseScreenWakeLock, requestScreenWakeLock } from './utils/wakeLock';
 import { DiscussionScreen } from './ui/screens/DiscussionScreen';
 import { GameOverScreen } from './ui/screens/GameOverScreen';
 import { HomeScreen } from './ui/screens/HomeScreen';
@@ -73,8 +77,11 @@ export const App: React.FC = () => {
   const [groups, setGroups] = useState<SavedPlayerGroup[]>(() =>
     loadPlayerGroups()
   );
-  const [scoreboard, setScoreboard] = useState<ScoreboardMap>(() =>
-    loadScoreboard()
+  const [groupStats, setGroupStats] = useState<GroupStatsMap>(() =>
+    loadGroupStats()
+  );
+  const [resumableGame, setResumableGame] = useState<GameState | null>(() =>
+    loadActiveLocalGame()
   );
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
@@ -94,19 +101,45 @@ export const App: React.FC = () => {
 
   const scoredGameRef = useRef(false);
 
-  // Record winners in session scoreboard once per game
+  // Record cumulative group titles stats (strictly NO points) once per game
   useEffect(() => {
     if (game.phase === 'game_over' && game.winner && !scoredGameRef.current) {
       scoredGameRef.current = true;
-      const winnerNames = game.players
-        .filter((p) => game.winner?.winnerPlayerIds.includes(p.id))
-        .map((p) => p.name);
-      setScoreboard(recordWinnerScores(winnerNames));
+      setGroupStats(
+        recordCumulativeGameStats(
+          game.players,
+          game.winner,
+          game.correctMafiaVoterIds ?? []
+        )
+      );
+      saveActiveLocalGame(null);
+      setResumableGame(null);
     }
     if (game.phase !== 'game_over') {
       scoredGameRef.current = false;
     }
-  }, [game.phase, game.winner, game.players]);
+  }, [game.phase, game.winner, game.players, game.correctMafiaVoterIds]);
+
+  // Auto-save active local match for seamless resume after reload/close
+  useEffect(() => {
+    if (
+      game.phase !== 'home' &&
+      game.phase !== 'setup' &&
+      game.phase !== 'players' &&
+      game.phase !== 'game_over'
+    ) {
+      saveActiveLocalGame(game);
+    }
+  }, [game]);
+
+  // Keep screen awake during Night & Discussion phases
+  useEffect(() => {
+    if (!roomMode.open && (game.phase === 'night' || game.phase === 'discussion')) {
+      void requestScreenWakeLock();
+    } else if (!roomMode.open) {
+      void releaseScreenWakeLock();
+    }
+  }, [game.phase, roomMode.open]);
 
   // Handle Android hardware Back button dispatched by MainActivity
   useEffect(() => {
@@ -161,7 +194,10 @@ export const App: React.FC = () => {
 
   const handleShuffleNames = () => {
     setPlayerNames((prev) => {
-      const mixed = shuffle(prev);
+      const normalized = prev.map((n) =>
+        /^لاعب\s+\d+$/.test(n.trim()) ? '' : n
+      );
+      const mixed = shuffle(normalized);
       savePlayerNames(mixed);
       return mixed;
     });
@@ -191,12 +227,24 @@ export const App: React.FC = () => {
     setGroups(deletePlayerGroup(id));
   };
 
-  const handleResetScoreboard = () => {
-    setScoreboard(resetScoreboard());
+  const handleResetGroupStats = () => {
+    setGroupStats(resetGroupStats());
+  };
+
+  const handleResumeSavedGame = () => {
+    if (!resumableGame) return;
+    setGame(resumableGame);
+    setResumableGame(null);
+  };
+
+  const handleDiscardResumableGame = () => {
+    saveActiveLocalGame(null);
+    setResumableGame(null);
   };
 
   const startNewGameWithNames = (namesToUse: string[]) => {
     savePlayerNames(namesToUse);
+    setResumableGame(null);
     const players = assignPlayers(namesToUse, game.settings);
     setGame((prev) => ({
       ...createInitialGameState(prev.settings),
@@ -220,6 +268,9 @@ export const App: React.FC = () => {
       players: resolved.players,
       nightActions: createEmptyNightActions(),
       lastDoctorTargetId: actions.doctorTargetId ?? null,
+      lastMutedTargetId: resolved.outcome.mutedPlayerId ?? null,
+      mutedPlayerIdToday: resolved.outcome.mutedPlayerId ?? null,
+      activeChaosEvent: resolved.outcome.chaosEvent ?? null,
       lastNightOutcome: resolved.outcome,
       history: appendRoundEvents(
         prev.history,
@@ -314,12 +365,31 @@ export const App: React.FC = () => {
         };
       }
 
-      const resolved = resolveDayVotes(prev, nextVotes, false);
+      const resolved = resolveDayVotes(
+        prev,
+        nextVotes,
+        false,
+        prev.runoffCandidateIds !== null
+      );
+      const newlyCorrectVoters = nextVotes
+        .filter((v) => {
+          if (!v.targetId) return false;
+          const target = prev.players.find((p) => p.id === v.targetId);
+          return target ? isMafiaTeam(target.role) : false;
+        })
+        .map((v) => v.voterId);
       return {
         ...prev,
         players: resolved.players,
         dayVotes: [],
+        runoffCandidateIds: resolved.outcome.runoffRequired
+          ? resolved.outcome.tiedCandidateIds
+          : null,
         lastVoteOutcome: resolved.outcome,
+        correctMafiaVoterIds: [
+          ...(prev.correctMafiaVoterIds ?? []),
+          ...newlyCorrectVoters,
+        ],
         history: appendRoundEvents(
           prev.history,
           prev.round,
@@ -362,6 +432,14 @@ export const App: React.FC = () => {
       if (prev.winner) {
         return { ...prev, phase: 'game_over' };
       }
+      if (prev.lastVoteOutcome?.runoffRequired && prev.runoffCandidateIds) {
+        return {
+          ...prev,
+          dayVotes: [],
+          currentTurnIndex: 0,
+          phase: 'voting',
+        };
+      }
       if (prev.pendingHunterId) {
         return { ...prev, phase: 'hunter_revenge' };
       }
@@ -369,6 +447,9 @@ export const App: React.FC = () => {
         ...prev,
         round: prev.round + 1,
         currentTurnIndex: 0,
+        mutedPlayerIdToday: null,
+        activeChaosEvent: null,
+        runoffCandidateIds: null,
         nightActions: createEmptyNightActions(),
         phase: 'night',
       };
@@ -410,6 +491,8 @@ export const App: React.FC = () => {
 
   const confirmExit = () => {
     setConfirmExitOpen(false);
+    saveActiveLocalGame(null);
+    setResumableGame(null);
     setGame((prev) => ({
       ...createInitialGameState(prev.settings),
       phase: 'home',
@@ -433,8 +516,11 @@ export const App: React.FC = () => {
         <HomeScreen
           theme={theme}
           onChangeTheme={setTheme}
-          scoreboard={scoreboard}
-          onResetScoreboard={handleResetScoreboard}
+          groupStats={groupStats}
+          onResetGroupStats={handleResetGroupStats}
+          hasResumableGame={resumableGame !== null}
+          onResumeGame={handleResumeSavedGame}
+          onDiscardResumableGame={handleDiscardResumableGame}
           onStartSetup={() => setGame((prev) => ({ ...prev, phase: 'setup' }))}
           onOpenRooms={() => setRoomMode({ open: true, initialCode: '' })}
         />
@@ -453,6 +539,8 @@ export const App: React.FC = () => {
         <PlayersScreen
           names={playerNames}
           groups={groups}
+          groupStats={groupStats}
+          onResetGroupStats={handleResetGroupStats}
           onChangeName={handleChangeName}
           onShuffleNames={handleShuffleNames}
           onSaveGroup={handleSaveGroup}
@@ -506,6 +594,7 @@ export const App: React.FC = () => {
           currentAliveIndex={game.currentTurnIndex}
           nightActions={game.nightActions}
           lastDoctorTargetId={game.lastDoctorTargetId}
+          lastMutedTargetId={game.lastMutedTargetId}
           onCompleteTurn={handleCompleteNightTurn}
           onCompleteModeratorNight={handleCompleteModeratorNight}
           onExit={requestExit}
@@ -516,6 +605,8 @@ export const App: React.FC = () => {
         <NightResultScreen
           outcome={game.lastNightOutcome}
           players={game.players}
+          revealNightKilledRole={game.settings.revealNightKilledRole}
+          isVoiceAuto={game.settings.nightMode === 'voice_auto'}
           onContinue={handleAfterNightResult}
           onExit={requestExit}
         />
@@ -525,6 +616,8 @@ export const App: React.FC = () => {
         <DiscussionScreen
           round={game.round}
           players={game.players}
+          mutedPlayerIdToday={game.mutedPlayerIdToday}
+          chaosEvent={game.activeChaosEvent}
           discussionSeconds={game.settings.discussionSeconds}
           onStartVoting={() =>
             setGame((prev) => ({
@@ -532,6 +625,7 @@ export const App: React.FC = () => {
               phase: 'voting',
               currentTurnIndex: 0,
               dayVotes: [],
+              runoffCandidateIds: null,
             }))
           }
           onExit={requestExit}
@@ -547,6 +641,7 @@ export const App: React.FC = () => {
           settings={game.settings}
           players={game.players}
           currentVoterIndex={game.currentTurnIndex}
+          runoffCandidateIds={game.runoffCandidateIds}
           outcome={game.lastVoteOutcome}
           pendingHunterId={game.pendingHunterId}
           onSubmitVote={handleSubmitVote}
@@ -563,8 +658,8 @@ export const App: React.FC = () => {
           players={game.players}
           roundsPlayed={game.round}
           history={game.history}
-          scoreboard={scoreboard}
-          onResetScoreboard={handleResetScoreboard}
+          groupStats={groupStats}
+          onResetGroupStats={handleResetGroupStats}
           onPlayAgainSameNames={() => startNewGameWithNames(playerNames)}
           onEditSettings={() =>
             setGame((prev) => ({

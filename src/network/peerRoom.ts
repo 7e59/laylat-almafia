@@ -3,6 +3,19 @@ import type { ClientToHostMsg, HostToClientMsg } from './roomProtocol';
 
 const PEER_PREFIX = 'laylat-almafia-room-';
 
+const PEER_CONFIG = {
+  debug: 0,
+  pingInterval: 5000,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:global.stun.twilio.com:3478' },
+    ],
+  },
+};
+
 export function generateRoomCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
@@ -27,13 +40,39 @@ export function createHostRoom(callbacks: {
   const roomCode = generateRoomCode();
   const peerId = roomCodeToPeerId(roomCode);
   const connections = new Map<string, DataConnection>();
+  let destroyed = false;
+  let openedOnce = false;
 
-  const peer = new Peer(peerId, {
-    debug: 0,
-  });
+  const peer = new Peer(peerId, PEER_CONFIG);
+
+  const tryReconnectHost = () => {
+    if (!destroyed && peer.disconnected && !peer.destroyed) {
+      try {
+        peer.reconnect();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      tryReconnectHost();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   peer.on('open', () => {
-    callbacks.onOpen(roomCode);
+    if (!openedOnce) {
+      openedOnce = true;
+      callbacks.onOpen(roomCode);
+    }
+  });
+
+  peer.on('disconnected', () => {
+    if (!destroyed) {
+      window.setTimeout(tryReconnectHost, 1200);
+    }
   });
 
   peer.on('connection', (conn) => {
@@ -52,6 +91,10 @@ export function createHostRoom(callbacks: {
   });
 
   peer.on('error', (err) => {
+    if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') {
+      window.setTimeout(tryReconnectHost, 1500);
+      if (openedOnce) return;
+    }
     callbacks.onError(
       err.type === 'unavailable-id'
         ? 'رمز الغرفة مستخدم حالياً، حاول إنشاء غرفة جديدة'
@@ -75,6 +118,8 @@ export function createHostRoom(callbacks: {
       }
     },
     destroy: () => {
+      destroyed = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       for (const conn of connections.values()) {
         conn.close();
       }
@@ -100,13 +145,26 @@ export function joinHostRoom(
   },
   reconnectPlayerId?: string
 ): ClientRoomController {
-  const peer = new Peer({ debug: 0 });
+  const peer = new Peer(PEER_CONFIG);
   let conn: DataConnection | null = null;
+  let connected = false;
+  let destroyed = false;
+
+  const connectTimeout = window.setTimeout(() => {
+    if (!connected && !destroyed) {
+      callbacks.onError(
+        'انتهت مهلة الاتصال بالغرفة — تأكد أن شاشة المضيف مفتوحة وأن الإنترنت متصل'
+      );
+      peer.destroy();
+    }
+  }, 12000);
 
   peer.on('open', () => {
     conn = peer.connect(roomCodeToPeerId(roomCode), { reliable: true });
 
     conn.on('open', () => {
+      connected = true;
+      window.clearTimeout(connectTimeout);
       callbacks.onConnected();
       conn?.send({
         type: 'join',
@@ -122,16 +180,25 @@ export function joinHostRoom(
     });
 
     conn.on('close', () => {
+      window.clearTimeout(connectTimeout);
       callbacks.onDisconnect();
     });
 
     conn.on('error', () => {
+      window.clearTimeout(connectTimeout);
       callbacks.onError('فشل الاتصال بالغرفة — تأكد من صحة الرمز');
     });
   });
 
-  peer.on('error', () => {
-    callbacks.onError('لم يتم العثور على الغرفة — تأكد من الرمز والاتصال بالإنترنت');
+  peer.on('error', (err) => {
+    window.clearTimeout(connectTimeout);
+    if (err.type === 'peer-unavailable') {
+      callbacks.onError(
+        'لم يتم العثور على الغرفة — تأكد أن المضيف ما زال داخل الغرفة وأن الرمز صحيح'
+      );
+    } else {
+      callbacks.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
+    }
   });
 
   return {
@@ -141,6 +208,8 @@ export function joinHostRoom(
       }
     },
     destroy: () => {
+      destroyed = true;
+      window.clearTimeout(connectTimeout);
       conn?.close();
       peer.destroy();
     },

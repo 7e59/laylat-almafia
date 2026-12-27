@@ -12,14 +12,26 @@ export type RoleId =
   | 'godfather'
   | 'spy'
   | 'silencer'
+  | 'muter'
   | 'jester'
-  | 'gambler';
+  | 'gambler'
+  | 'serial_killer';
 
 export type SpecialRoleId = Exclude<RoleId, 'citizen' | 'mafia'>;
 
 export type NightMode = 'pass' | 'voice_auto' | 'moderator';
 export type VotingMode = 'secret' | 'quick';
-export type AppThemeId = 'crimson' | 'midnight' | 'emerald';
+export type TieVoteRule = 'no_elimination' | 'runoff';
+export type NarratorStyle = 'cinematic' | 'witty' | 'gulf';
+export type AppThemeId = 'crimson' | 'moonlight' | 'noir';
+
+export type ChaosEventId = 'voice_from_grave' | 'quick_trial' | 'quiet_night';
+
+export interface ChaosEvent {
+  id: ChaosEventId;
+  title: string;
+  description: string;
+}
 
 export interface RoleDefinition {
   id: RoleId;
@@ -30,7 +42,8 @@ export interface RoleDefinition {
   fullDesc: string;
   isSpecial: boolean;
   hasNightAction: boolean;
-  seatsRequired?: number; // default 1, lovers = 2
+  seatsRequired?: number;
+  minPlayers?: number;
   nightPrompt?: string;
   moderatorScript?: string;
 }
@@ -41,11 +54,18 @@ export interface GameSettings {
   killsPerNight: 1 | 2;
   specialRoles: Record<SpecialRoleId, boolean>;
   revealEliminatedRole: boolean;
+  revealNightKilledRole: boolean;
   showVotes: boolean;
+  allowDoctorSelfSave: boolean;
   preventConsecutiveDoctorSave: boolean;
+  tieVoteRule: TieVoteRule;
   discussionSeconds: number; // 0 = without timer
   nightMode: NightMode;
   votingMode: VotingMode;
+  chaosMode: boolean;
+  ghostRevealEnabled: boolean;
+  narratorStyle: NarratorStyle;
+  quickMode: boolean;
 }
 
 export interface Player {
@@ -57,12 +77,14 @@ export interface Player {
   eliminatedRound?: number;
   eliminatedReason?:
     | 'night_kill'
+    | 'serial_killer_kill'
     | 'bodyguard_sacrifice'
     | 'day_vote'
     | 'hunter_revenge'
     | 'lover_heartbreak';
   gamblerTargetId?: string;
   loverPartnerId?: string;
+  lastWill?: string;
 }
 
 export type SpyNightChoice = 'kill' | 'spy';
@@ -72,6 +94,8 @@ export interface NightActionState {
   spyChoice?: SpyNightChoice;
   spyTargetId?: string;
   silencerTargetId?: string;
+  muterTargetId?: string;
+  serialKillerTargetId?: string;
   doctorTargetId?: string;
   bodyguardTargetId?: string;
   detectiveTargetId?: string;
@@ -82,8 +106,10 @@ export interface NightOutcome {
   killedPlayerIds: string[];
   sacrificedBodyguardId?: string;
   heartbrokenLoverIds: string[];
+  mutedPlayerId?: string;
   savedCount: number;
   silencedPlayerId?: string;
+  chaosEvent?: ChaosEvent | null;
   summaryLines: string[];
   timelineEvents: string[];
 }
@@ -102,6 +128,8 @@ export interface DayVoteOutcome {
   eliminatedPlayerId: string | null;
   heartbrokenLoverIds: string[];
   wasTie: boolean;
+  tiedCandidateIds: string[];
+  runoffRequired: boolean;
   wasQuickVote: boolean;
   hunterRevengePending: boolean;
   timelineEvents: string[];
@@ -113,7 +141,7 @@ export interface RoundLog {
 }
 
 export interface WinnerInfo {
-  type: 'citizens' | 'mafia' | 'jester' | 'gambler';
+  type: 'citizens' | 'mafia' | 'jester' | 'gambler' | 'serial_killer';
   title: string;
   reason: string;
   winnerPlayerIds: string[];
@@ -147,8 +175,13 @@ export interface GameState {
   currentTurnIndex: number;
   nightActions: NightActionState;
   lastDoctorTargetId: string | null;
+  lastMutedTargetId: string | null;
+  mutedPlayerIdToday: string | null;
+  activeChaosEvent: ChaosEvent | null;
   lastNightOutcome: NightOutcome | null;
   dayVotes: VoteRecord[];
+  correctMafiaVoterIds: string[];
+  runoffCandidateIds: string[] | null;
   lastVoteOutcome: DayVoteOutcome | null;
   pendingHunterId: string | null;
   history: RoundLog[];

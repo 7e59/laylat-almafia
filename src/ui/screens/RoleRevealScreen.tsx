@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { playConfirm } from '../../audio/soundEngine';
 import { getLoverPartner, getMafiaTeammates } from '../../engine/gameEngine';
 import type { Player } from '../../engine/types';
@@ -24,6 +24,10 @@ export const RoleRevealScreen: React.FC<RoleRevealScreenProps> = ({
   const loverPartner = getLoverPartner(players, player.id);
   const isLast = currentIndex === players.length - 1;
 
+  useEffect(() => {
+    setHasPeeked(false);
+  }, [player.id]);
+
   const handleNext = () => {
     playConfirm();
     setHasPeeked(false);
@@ -36,7 +40,7 @@ export const RoleRevealScreen: React.FC<RoleRevealScreenProps> = ({
         title="كشف الأدوار"
         startSlot={
           <span className="text-muted tabular">
-            {currentIndex + 1} / {players.length}
+            {currentIndex + 1} من {players.length}
           </span>
         }
         onExit={onExit}

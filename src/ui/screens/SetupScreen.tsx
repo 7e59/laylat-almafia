@@ -5,6 +5,7 @@ import {
   countRoleSlots,
   GAME_PRESETS,
   getMaxMafiaForPlayers,
+  getRoleMinPlayers,
   getRoleSeatCost,
   sanitizeSettings,
 } from '../../engine/gameEngine';
@@ -46,6 +47,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
     settings.playerCount > APP_CONFIG.quickMaxPlayers
   );
   const [infoRole, setInfoRole] = useState<RoleId | null>(null);
+  const [disabledHint, setDisabledHint] = useState<string | null>(null);
+  const [houseRulesOpen, setHouseRulesOpen] = useState(false);
 
   const maxMafia = getMaxMafiaForPlayers(settings.playerCount);
   const slots = countRoleSlots(settings);
@@ -67,15 +70,31 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const toggleSpecialRole = (roleId: SpecialRoleId) => {
     const currentlyOn = settings.specialRoles[roleId];
     if (!currentlyOn) {
+      const minPlayers = getRoleMinPlayers(roleId);
+      if (settings.playerCount < minPlayers) {
+        setDisabledHint(
+          `دور «${ROLES[roleId].name}» يتطلب ${minPlayers} لاعبين على الأقل`
+        );
+        return;
+      }
       const mafiaRole = isMafiaTeam(roleId);
       const seatCost = getRoleSeatCost(roleId);
       if (mafiaRole && slots.mafiaSpecials >= settings.mafiaCount) {
+        setDisabledHint(
+          `لتفعيل «${ROLES[roleId].name}»، ارفع عدد المافيا أو عطّل دور مافيا خاصاً آخر`
+        );
         return;
       }
       if (!mafiaRole && slots.citizensRemaining < seatCost) {
+        setDisabledHint(
+          seatCost === 2
+            ? `دور «${ROLES[roleId].name}» يتطلب مقعدين متاحين من المواطنين على الأقل (زد عدد اللاعبين أو عطّل دوراً خاصاً)`
+            : `لتفعيل «${ROLES[roleId].name}»، زد عدد اللاعبين أو عطّل دوراً خاصاً آخر`
+        );
         return;
       }
     }
+    setDisabledHint(null);
     onChange(
       sanitizeSettings({
         ...settings,
@@ -212,47 +231,64 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         {/* Special Roles */}
         <section className="stack-sm">
           <h2 className="section-label">الأدوار الخاصة</h2>
+          {disabledHint && (
+            <div className="surface-card brass-tint" style={{ padding: '10px 14px', fontSize: 13 }}>
+              {disabledHint}
+            </div>
+          )}
           <div className="roles-grid">
             {SPECIAL_ROLE_ORDER.map((roleId) => {
               const role = ROLES[roleId];
               const isOn = settings.specialRoles[roleId];
               const mafiaRole = isMafiaTeam(roleId);
               const seatCost = getRoleSeatCost(roleId);
+              const minPlayers = getRoleMinPlayers(roleId);
               const disabled =
                 !isOn &&
-                ((mafiaRole && slots.mafiaSpecials >= settings.mafiaCount) ||
+                (settings.playerCount < minPlayers ||
+                  (mafiaRole && slots.mafiaSpecials >= settings.mafiaCount) ||
                   (!mafiaRole && slots.citizensRemaining < seatCost));
 
               return (
                 <div
                   key={roleId}
                   className={`role-card ${isOn ? 'active' : ''}`}
-                  style={disabled ? { opacity: 0.45 } : undefined}
+                  style={disabled ? { opacity: 0.55 } : undefined}
+                  onClick={() => {
+                    if (disabled) toggleSpecialRole(roleId);
+                  }}
                 >
                   <button
                     type="button"
                     className="role-card-info"
-                    onClick={() => setInfoRole(roleId)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInfoRole(roleId);
+                    }}
                     aria-label={`شرح دور ${role.name}`}
                   >
                     <InfoIcon size={16} />
                   </button>
 
-                  <div className="role-crest-box">
-                    <RoleCrest role={roleId} size={24} />
+                  <div className="role-card-body">
+                    <div className="role-crest-box">
+                      <RoleCrest role={roleId} size={24} />
+                    </div>
+                    <h3 className="role-card-name">{role.name}</h3>
+                    <p className="role-card-desc">{role.shortDesc}</p>
                   </div>
-
-                  <h3 className="role-card-name">{role.name}</h3>
-                  <p className="role-card-desc">{role.shortDesc}</p>
 
                   <button
                     type="button"
                     role="switch"
                     aria-checked={isOn}
                     aria-label={`تفعيل دور ${role.name}`}
-                    disabled={disabled}
                     className={`switch ${isOn ? 'checked' : ''}`}
-                    onClick={() => toggleSpecialRole(roleId)}
+                    style={disabled ? { opacity: 0.55 } : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSpecialRole(roleId);
+                    }}
                   >
                     <span className="switch-thumb" />
                   </button>
@@ -348,111 +384,270 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </div>
         </section>
 
-        {/* Game Rules */}
-        <section className="stack-sm">
-          <h2 className="section-label">قواعد اللعبة</h2>
-
-          <div className="rule-row">
-            <div className="rule-row-meta">
-              <div className="rule-icon-box">
-                <EyeIcon size={18} />
-              </div>
-              <div className="stack-xs" style={{ gap: 2 }}>
-                <span style={{ fontWeight: 500 }}>كشف دور المُقصى</span>
-                <span className="text-muted">
-                  عرض دور اللاعب عند إقصائه بالتصويت
-                </span>
-              </div>
+        {/* House Rules (Collapsible) */}
+        <section className="surface-card stack-sm">
+          <button
+            type="button"
+            className="row-between"
+            style={{ width: '100%' }}
+            onClick={() => setHouseRulesOpen((o) => !o)}
+          >
+            <div className="stack-xs" style={{ gap: 2, textAlign: 'start' }}>
+              <span className="section-label">قوانين الجلسة</span>
+              <span className="text-muted">
+                كشف الأدوار، حماية الطبيب لنفسه، التعادل، والتصويتات
+              </span>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.revealEliminatedRole}
-              aria-label="كشف دور المُقصى"
-              className={`switch ${settings.revealEliminatedRole ? 'checked' : ''}`}
-              onClick={() =>
-                update({ revealEliminatedRole: !settings.revealEliminatedRole })
-              }
-            >
-              <span className="switch-thumb" />
-            </button>
-          </div>
+            <ChevronDownIcon
+              size={18}
+              className={houseRulesOpen ? 'rotated' : undefined}
+            />
+          </button>
 
-          {settings.votingMode === 'secret' && (
-            <div className="rule-row">
-              <div className="rule-row-meta">
-                <div className="rule-icon-box">
-                  <BallotIcon size={18} />
+          {houseRulesOpen && (
+            <div className="stack-sm" style={{ paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="rule-row">
+                <div className="rule-row-meta">
+                  <div className="rule-icon-box">
+                    <EyeIcon size={18} />
+                  </div>
+                  <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 500 }}>كشف دور المُقصى بالتصويت</span>
+                    <span className="text-muted">
+                      عرض دور اللاعب عند إقصائه بالتصويت النهاري
+                    </span>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.revealEliminatedRole}
+                  className={`switch ${settings.revealEliminatedRole ? 'checked' : ''}`}
+                  onClick={() =>
+                    update({ revealEliminatedRole: !settings.revealEliminatedRole })
+                  }
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="rule-row-meta">
+                  <div className="rule-icon-box">
+                    <EyeIcon size={18} />
+                  </div>
+                  <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 500 }}>كشف دور المقتول ليلاً</span>
+                    <span className="text-muted">
+                      عرض دور الضحية في إعلان نتائج الليلة
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.revealNightKilledRole}
+                  className={`switch ${settings.revealNightKilledRole ? 'checked' : ''}`}
+                  onClick={() =>
+                    update({ revealNightKilledRole: !settings.revealNightKilledRole })
+                  }
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="rule-row-meta">
+                  <div className="rule-icon-box">
+                    <RoleCrest role="doctor" size={18} />
+                  </div>
+                  <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 500 }}>حماية الطبيب لنفسه</span>
+                    <span className="text-muted">
+                      السماح للطبيب باختيار نفسه للحماية الليلية
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.allowDoctorSelfSave}
+                  className={`switch ${settings.allowDoctorSelfSave ? 'checked' : ''}`}
+                  onClick={() =>
+                    update({ allowDoctorSelfSave: !settings.allowDoctorSelfSave })
+                  }
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="rule-row-meta">
+                  <div className="rule-icon-box">
+                    <RoleCrest role="doctor" size={18} />
+                  </div>
+                  <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 500 }}>منع تكرار حماية الطبيب</span>
+                    <span className="text-muted">
+                      لا يحمي الطبيب نفس اللاعب ليلتين متتاليتين
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.preventConsecutiveDoctorSave}
+                  className={`switch ${settings.preventConsecutiveDoctorSave ? 'checked' : ''}`}
+                  onClick={() =>
+                    update({
+                      preventConsecutiveDoctorSave:
+                        !settings.preventConsecutiveDoctorSave,
+                    })
+                  }
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="surface-card elevated stack-xs">
+                <span style={{ fontWeight: 500, fontSize: 14 }}>نتيجة التعادل في التصويت</span>
+                <div className="segment-row">
+                  <button
+                    type="button"
+                    className={`segment-btn ${
+                      settings.tieVoteRule === 'no_elimination' ? 'active' : ''
+                    }`}
+                    style={{ fontSize: 13 }}
+                    onClick={() => update({ tieVoteRule: 'no_elimination' })}
+                  >
+                    لا أحد يخرج
+                  </button>
+                  <button
+                    type="button"
+                    className={`segment-btn ${
+                      settings.tieVoteRule === 'runoff' ? 'active' : ''
+                    }`}
+                    style={{ fontSize: 13 }}
+                    onClick={() => update({ tieVoteRule: 'runoff' })}
+                  >
+                    جولة تصويت فاصلة
+                  </button>
+                </div>
+              </div>
+
+              <div className="rule-row">
                 <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 500 }}>إظهار التصويتات</span>
+                  <span style={{ fontWeight: 500 }}>وضع الفوضى (أحداث عشوائية)</span>
                   <span className="text-muted">
-                    عرض تفاصيل من صوّت لمن بعد التصويت
+                    أحداث مفاجئة في بداية بعض الأيام (صوت من القبر، محاكمة سريعة، ليلة هادئة)
                   </span>
                 </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.chaosMode}
+                  className={`switch ${settings.chaosMode ? 'checked' : ''}`}
+                  onClick={() => update({ chaosMode: !settings.chaosMode })}
+                >
+                  <span className="switch-thumb" />
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.showVotes}
-                aria-label="إظهار التصويتات"
-                className={`switch ${settings.showVotes ? 'checked' : ''}`}
-                onClick={() => update({ showVotes: !settings.showVotes })}
-              >
-                <span className="switch-thumb" />
-              </button>
+
+              <div className="rule-row">
+                <div className="stack-xs" style={{ gap: 2 }}>
+                  <span style={{ fontWeight: 500 }}>وضع الجولة السريعة (~5 دقائق)</span>
+                  <span className="text-muted">
+                    ليلة واحدة ونقاش مختصر وتصويت واحد حاسم
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.quickMode}
+                  className={`switch ${settings.quickMode ? 'checked' : ''}`}
+                  onClick={() =>
+                    update({
+                      quickMode: !settings.quickMode,
+                      discussionSeconds: !settings.quickMode ? 90 : 180,
+                    })
+                  }
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="surface-card elevated stack-xs">
+                <span style={{ fontWeight: 500, fontSize: 14 }}>أسلوب نصوص الراوي</span>
+                <div className="segment-row">
+                  {(
+                    [
+                      { id: 'cinematic', label: 'فصحى سينمائية' },
+                      { id: 'witty', label: 'خفيف وساخر' },
+                      { id: 'gulf', label: 'خليجي بسيط' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`segment-btn ${
+                        settings.narratorStyle === st.id ? 'active' : ''
+                      }`}
+                      style={{ fontSize: 12 }}
+                      onClick={() => update({ narratorStyle: st.id })}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {settings.votingMode === 'secret' && (
+                <div className="rule-row">
+                  <div className="rule-row-meta">
+                    <div className="rule-icon-box">
+                      <BallotIcon size={18} />
+                    </div>
+                    <div className="stack-xs" style={{ gap: 2 }}>
+                      <span style={{ fontWeight: 500 }}>إظهار التصويتات</span>
+                      <span className="text-muted">
+                        عرض تفاصيل من صوّت لمن بعد التصويت
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.showVotes}
+                    className={`switch ${settings.showVotes ? 'checked' : ''}`}
+                    onClick={() => update({ showVotes: !settings.showVotes })}
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
+        </section>
 
-          <div className="rule-row">
-            <div className="rule-row-meta">
-              <div className="rule-icon-box">
-                <RoleCrest role="doctor" size={18} />
-              </div>
-              <div className="stack-xs" style={{ gap: 2 }}>
-                <span style={{ fontWeight: 500 }}>منع تكرار حماية الطبيب</span>
-                <span className="text-muted">
-                  لا يحمي الطبيب نفس اللاعب ليلتين متتاليتين
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.preventConsecutiveDoctorSave}
-              aria-label="منع تكرار حماية الطبيب"
-              className={`switch ${settings.preventConsecutiveDoctorSave ? 'checked' : ''}`}
-              onClick={() =>
-                update({
-                  preventConsecutiveDoctorSave:
-                    !settings.preventConsecutiveDoctorSave,
-                })
-              }
-            >
-              <span className="switch-thumb" />
-            </button>
+        <section className="surface-card stack-sm">
+          <div className="row-center">
+            <ClockIcon size={18} />
+            <span style={{ fontWeight: 500 }}>مؤقّت مرحلة النقاش</span>
           </div>
-
-          <div className="surface-card stack-sm">
-            <div className="row-center">
-              <ClockIcon size={18} />
-              <span style={{ fontWeight: 500 }}>مؤقّت مرحلة النقاش</span>
-            </div>
-            <div className="segment-row">
-              {DISCUSSION_OPTIONS.map((opt) => (
-                <button
-                  key={opt.seconds}
-                  type="button"
-                  className={`segment-btn ${
-                    settings.discussionSeconds === opt.seconds ? 'active' : ''
-                  }`}
-                  style={{ fontSize: 13 }}
-                  onClick={() => update({ discussionSeconds: opt.seconds })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+          <div className="segment-row">
+            {DISCUSSION_OPTIONS.map((opt) => (
+              <button
+                key={opt.seconds}
+                type="button"
+                className={`segment-btn ${
+                  settings.discussionSeconds === opt.seconds ? 'active' : ''
+                }`}
+                style={{ fontSize: 13 }}
+                onClick={() => update({ discussionSeconds: opt.seconds })}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </section>
 
