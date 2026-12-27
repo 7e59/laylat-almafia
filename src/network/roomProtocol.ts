@@ -34,6 +34,7 @@ export interface PublicPlayerView {
   name: string;
   alive: boolean;
   isHost: boolean;
+  connected: boolean;
   eliminatedRound?: number;
   revealedRole?: RoleId; // Only populated when dead + revealEliminatedRole OR game_over
 }
@@ -65,7 +66,7 @@ export interface RoomPublicSnapshot {
 
 /** Messages sent from Client -> Host */
 export type ClientToHostMsg =
-  | { type: 'join'; name: string }
+  | { type: 'join'; name: string; reconnectPlayerId?: string }
   | { type: 'ready_role' }
   | {
       type: 'night_action';

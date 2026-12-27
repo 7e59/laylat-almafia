@@ -59,6 +59,43 @@ import {
 } from '../icons/Icons';
 
 const PUBLIC_WEB_URL = 'https://7e59.github.io/laylat-almafia/';
+const SESSION_KEY = 'laylat_almafia_room_session_v1';
+
+interface SavedRoomSession {
+  roomCode: string;
+  playerId: string;
+  name: string;
+}
+
+function loadSavedRoomSession(): SavedRoomSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedRoomSession>;
+    if (
+      typeof parsed.roomCode === 'string' &&
+      typeof parsed.playerId === 'string' &&
+      typeof parsed.name === 'string'
+    ) {
+      return parsed as SavedRoomSession;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRoomSession(session: SavedRoomSession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(SESSION_KEY);
+    } else {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // ignore
+  }
+}
 
 interface RoomScreenProps {
   initialRoomCode?: string;
@@ -69,6 +106,7 @@ interface HostPeerRecord {
   peerId: string; // 'HOST' for host self
   playerId: string;
   name: string;
+  connected: boolean;
 }
 
 function stepWakeClip(step: NightRoleStepId): NarratorClipId {
@@ -101,7 +139,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [entryMode, setEntryMode] = useState<'choose' | 'host' | 'guest'>(
     initialRoomCode ? 'guest' : 'choose'
   );
-  const [myName, setMyName] = useState('');
+  const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
+    loadSavedRoomSession()
+  );
+  const [myName, setMyName] = useState(() => loadSavedRoomSession()?.name ?? '');
   const [joinCode, setJoinCode] = useState(initialRoomCode);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -194,6 +235,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             name: p.name,
             alive: true,
             isHost: p.peerId === 'HOST',
+            connected: p.connected,
           }))
         : hs.players.map((p) => {
             const peer = hs.peers.find((x) => x.playerId === p.id);
@@ -205,6 +247,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               name: p.name,
               alive: p.alive,
               isHost: peer?.peerId === 'HOST',
+              connected: peer?.connected ?? false,
               eliminatedRound: p.eliminatedRound,
               revealedRole: showRole ? p.role : undefined,
             };
@@ -347,6 +390,44 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
   };
 
+  const finalizeDayVotingHost = () => {
+    const hs = hostStateRef.current;
+    const resolved = resolveDayVotes(
+      {
+        phase: 'voting',
+        round: hs.round,
+        settings: hs.settings,
+        players: hs.players,
+        currentTurnIndex: 0,
+        nightActions: createEmptyNightActions(),
+        lastDoctorTargetId: hs.lastDoctorTargetId,
+        lastNightOutcome: hs.lastNightOutcome,
+        dayVotes: hs.votes,
+        lastVoteOutcome: null,
+        pendingHunterId: null,
+        history: hs.history,
+        winner: null,
+      },
+      hs.votes,
+      false
+    );
+
+    hs.players = resolved.players;
+    hs.votes = [];
+    hs.lastVoteOutcome = resolved.outcome;
+    hs.history = appendRoundLog(hs.history, hs.round, resolved.outcome.timelineEvents);
+    hs.pendingHunterId = resolved.pendingHunterId;
+    hs.winner = resolved.winner;
+    hs.stage = 'vote_result';
+    broadcastState();
+  };
+
+  const handleHostForceSkipNightStep = () => {
+    const hs = hostStateRef.current;
+    const resolver = hs.nightStepDoneResolver;
+    hs.nightStepDoneResolver = null;
+    resolver?.();
+  };
   const handleHostActionFromPlayer = (playerId: string, msg: ClientToHostMsg) => {
     const hs = hostStateRef.current;
 
@@ -449,34 +530,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         return;
       }
 
-      const resolved = resolveDayVotes(
-        {
-          phase: 'voting',
-          round: hs.round,
-          settings: hs.settings,
-          players: hs.players,
-          currentTurnIndex: 0,
-          nightActions: createEmptyNightActions(),
-          lastDoctorTargetId: hs.lastDoctorTargetId,
-          lastNightOutcome: hs.lastNightOutcome,
-          dayVotes: hs.votes,
-          lastVoteOutcome: null,
-          pendingHunterId: null,
-          history: hs.history,
-          winner: null,
-        },
-        hs.votes,
-        false
-      );
-
-      hs.players = resolved.players;
-      hs.votes = [];
-      hs.lastVoteOutcome = resolved.outcome;
-      hs.history = appendRoundLog(hs.history, hs.round, resolved.outcome.timelineEvents);
-      hs.pendingHunterId = resolved.pendingHunterId;
-      hs.winner = resolved.winner;
-      hs.stage = 'vote_result';
-      broadcastState();
+      finalizeDayVotingHost();
       return;
     }
 
@@ -525,7 +579,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         const hs = hostStateRef.current;
         hs.roomCode = code;
         hs.stage = 'lobby';
-        hs.peers = [{ peerId: 'HOST', playerId: 'p_1', name: cleanName }];
+        hs.peers = [{ peerId: 'HOST', playerId: 'p_1', name: cleanName, connected: true }];
         setMyPlayerId('p_1');
         broadcastState();
 
@@ -541,10 +595,61 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       onClientMessage: (peerId, msg) => {
         const hs = hostStateRef.current;
         if (msg.type === 'join') {
+          // Support seamless reconnect during an active match!
           if (hs.stage !== 'lobby') {
-            ctrl.sendTo(peerId, { type: 'error', message: 'الجولة بدأت بالفعل في هذه الغرفة' });
+            const trimmedName = msg.name.trim();
+            const match =
+              (msg.reconnectPlayerId
+                ? hs.peers.find(
+                    (p) => p.playerId === msg.reconnectPlayerId && p.peerId !== 'HOST'
+                  )
+                : undefined) ??
+              hs.peers.find(
+                (p) => !p.connected && p.name === trimmedName && p.peerId !== 'HOST'
+              );
+
+            if (!match) {
+              ctrl.sendTo(peerId, {
+                type: 'error',
+                message: 'الجولة بدأت بالفعل — إذا خرجت بالغلط أدخل نفس اسمك للعودة لدورك',
+              });
+              return;
+            }
+
+            match.peerId = peerId;
+            match.connected = true;
+            const snap = buildSnapshot();
+            setSnapshot(snap);
+            ctrl.sendTo(peerId, {
+              type: 'joined',
+              playerId: match.playerId,
+              snapshot: snap,
+            });
+
+            // Resend private role so the player resumes seamlessly
+            const playerObj = hs.players.find((p) => p.id === match.playerId);
+            if (playerObj) {
+              const mates = getMafiaTeammates(hs.players, playerObj.id).map((m) => ({
+                id: m.id,
+                name: m.name,
+                role: m.role,
+              }));
+              const partner = getLoverPartner(hs.players, playerObj.id);
+              ctrl.sendTo(peerId, {
+                type: 'private_role',
+                payload: {
+                  role: playerObj.role,
+                  teammates: mates,
+                  loverPartner: partner
+                    ? { id: partner.id, name: partner.name }
+                    : undefined,
+                },
+              });
+            }
+            ctrl.broadcast({ type: 'state', snapshot: snap });
             return;
           }
+
           if (hs.peers.length >= 20) {
             ctrl.sendTo(peerId, { type: 'error', message: 'الغرفة ممتلئة' });
             return;
@@ -556,7 +661,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               peerId,
               playerId: assignedId,
               name: msg.name.trim() || `لاعب ${hs.peers.length + 1}`,
+              connected: true,
             });
+          } else {
+            existing.connected = true;
           }
           const snap = buildSnapshot();
           setSnapshot(snap);
@@ -575,6 +683,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         if (hs.stage === 'lobby') {
           hs.peers = hs.peers.filter((p) => p.peerId !== peerId);
           broadcastState();
+        } else {
+          const peer = hs.peers.find((p) => p.peerId === peerId);
+          if (peer) {
+            peer.connected = false;
+            broadcastState();
+          }
         }
       },
       onError: (msg) => {
@@ -586,8 +700,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     hostCtrlRef.current = ctrl;
   };
 
-  const handleJoinGuest = () => {
-    const code = joinCode.replace(/\D/g, '');
+  const handleJoinGuest = (overrideCode?: string, overrideName?: string, reconnectId?: string) => {
+    const code = (overrideCode ?? joinCode).replace(/\D/g, '');
+    const playerNameToUse = (overrideName ?? myName).trim() || 'لاعب';
     if (code.length !== 4) {
       setErrorMsg('أدخل رمز الغرفة المكوّن من 4 أرقام');
       return;
@@ -595,42 +710,60 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setErrorMsg(null);
     setConnecting(true);
 
-    const ctrl = joinHostRoom(code, myName.trim() || 'لاعب', {
-      onConnected: () => {
-        setConnecting(false);
-      },
-      onMessage: (msg: HostToClientMsg) => {
-        if (msg.type === 'joined') {
-          setMyPlayerId(msg.playerId);
-          setSnapshot(msg.snapshot);
-        } else if (msg.type === 'state') {
-          setSnapshot(msg.snapshot);
-          if (msg.snapshot.stage === 'game_over') {
-            playVictory();
+    const matchingReconnectId =
+      reconnectId ??
+      (savedSession?.roomCode === code ? savedSession.playerId : undefined);
+
+    const ctrl = joinHostRoom(
+      code,
+      playerNameToUse,
+      {
+        onConnected: () => {
+          setConnecting(false);
+        },
+        onMessage: (msg: HostToClientMsg) => {
+          if (msg.type === 'joined') {
+            setMyPlayerId(msg.playerId);
+            setSnapshot(msg.snapshot);
+            const nextSession: SavedRoomSession = {
+              roomCode: code,
+              playerId: msg.playerId,
+              name: playerNameToUse,
+            };
+            saveRoomSession(nextSession);
+            setSavedSession(nextSession);
+          } else if (msg.type === 'state') {
+            setSnapshot(msg.snapshot);
+            if (msg.snapshot.stage === 'game_over') {
+              playVictory();
+            }
+          } else if (msg.type === 'private_role') {
+            setPrivateRole(msg.payload);
+            setPeekedRole(false);
+            setSentRoleReady(false);
+            setPrivateFeedback(null);
+          } else if (msg.type === 'private_feedback') {
+            setPrivateFeedback({
+              title: msg.title,
+              detail: msg.detail,
+              isAlert: msg.isAlert,
+            });
+          } else if (msg.type === 'error') {
+            setErrorMsg(msg.message);
           }
-        } else if (msg.type === 'private_role') {
-          setPrivateRole(msg.payload);
-          setPeekedRole(false);
-          setSentRoleReady(false);
-          setPrivateFeedback(null);
-        } else if (msg.type === 'private_feedback') {
-          setPrivateFeedback({
-            title: msg.title,
-            detail: msg.detail,
-            isAlert: msg.isAlert,
-          });
-        } else if (msg.type === 'error') {
-          setErrorMsg(msg.message);
-        }
+        },
+        onDisconnect: () => {
+          setErrorMsg('انقطع الاتصال بالغرفة — يمكنك الضغط على العودة للغرفة السابقة');
+          setSnapshot(null);
+          setEntryMode('choose');
+        },
+        onError: (msg) => {
+          setConnecting(false);
+          setErrorMsg(msg);
+        },
       },
-      onDisconnect: () => {
-        setErrorMsg('انقطع الاتصال بالغرفة');
-      },
-      onError: (msg) => {
-        setConnecting(false);
-        setErrorMsg(msg);
-      },
-    });
+      matchingReconnectId
+    );
 
     clientCtrlRef.current = ctrl;
   };
@@ -784,6 +917,31 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 />
               </div>
 
+              {savedSession && (
+                <div className="surface-card brass-tint stack-xs">
+                  <span style={{ fontWeight: 600, fontSize: 15 }}>
+                    هل خرجت بالغلط من الغرفة {savedSession.roomCode}؟
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-full"
+                    disabled={connecting}
+                    onClick={() => {
+                      setEntryMode('guest');
+                      setJoinCode(savedSession.roomCode);
+                      setMyName(savedSession.name);
+                      handleJoinGuest(
+                        savedSession.roomCode,
+                        savedSession.name,
+                        savedSession.playerId
+                      );
+                    }}
+                  >
+                    العودة لنفس دوري كـ <bdi>{savedSession.name}</bdi>
+                  </button>
+                </div>
+              )}
+
               <div className="stack-xs">
                 <button
                   type="button"
@@ -886,7 +1044,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 type="button"
                 className="btn btn-primary btn-full"
                 disabled={connecting || joinCode.length !== 4}
-                onClick={handleJoinGuest}
+                onClick={() => handleJoinGuest()}
               >
                 {connecting ? 'جاري الاتصال…' : 'انضمام للغرفة'}
               </button>
@@ -1056,6 +1214,16 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             >
               {sentRoleReady ? 'بانتظار بقية اللاعبين…' : 'فهمت دوري — أنا جاهز'}
             </button>
+            {isHost && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-full"
+                style={{ minHeight: 40, fontSize: 14 }}
+                onClick={() => runAutomatedNightSequence()}
+              >
+                بدء الليلة الآن (تخطي المنتظرين)
+              </button>
+            )}
           </div>
         </main>
       </>
@@ -1126,6 +1294,16 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               <p className="text-secondary" style={{ margin: 0 }}>
                 استمع لصوت الراوي وانتظر حتى يُنادى دورك أو يطلع الصباح
               </p>
+              {isHost && step !== null && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ marginTop: 12, minHeight: 40, fontSize: 13 }}
+                  onClick={handleHostForceSkipNightStep}
+                >
+                  تخطي الدور الحالي (في حال انقطاع لاعب)
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -1303,7 +1481,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     <bdi>{p.name}</bdi>
                   </span>
                 </div>
-                {!p.alive && <SkullIcon size={16} />}
+                <div className="row-center">
+                  {!p.connected && p.alive && (
+                    <span className="text-muted" style={{ fontSize: 12 }}>
+                      منقطع
+                    </span>
+                  )}
+                  {!p.alive && <SkullIcon size={16} />}
+                </div>
               </div>
             ))}
           </div>
@@ -1354,6 +1539,16 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               <p className="text-secondary" style={{ margin: 0 }}>
                 بانتظار بقية اللاعبين ({snapshot.votedPlayerIds.length} / {aliveList.length})
               </p>
+              {isHost && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ marginTop: 12, minHeight: 40, fontSize: 13 }}
+                  onClick={finalizeDayVotingHost}
+                >
+                  إنهاء التصويت بالأصوات الحالية
+                </button>
+              )}
             </div>
           ) : (
             <>

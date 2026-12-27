@@ -97,7 +97,8 @@ export function joinHostRoom(
     onMessage: (msg: HostToClientMsg) => void;
     onDisconnect: () => void;
     onError: (message: string) => void;
-  }
+  },
+  reconnectPlayerId?: string
 ): ClientRoomController {
   const peer = new Peer({ debug: 0 });
   let conn: DataConnection | null = null;
@@ -107,7 +108,11 @@ export function joinHostRoom(
 
     conn.on('open', () => {
       callbacks.onConnected();
-      conn?.send({ type: 'join', name: playerName.trim() || 'لاعب' });
+      conn?.send({
+        type: 'join',
+        name: playerName.trim() || 'لاعب',
+        reconnectPlayerId,
+      });
     });
 
     conn.on('data', (data) => {
