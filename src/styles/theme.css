@@ -29,6 +29,10 @@
   --success-soft: rgba(79, 154, 111, 0.14);
   --warning: #c69f59;
 
+  /* Switch toggle thumb contrast tokens */
+  --toggle-thumb: #f4f0ec;
+  --toggle-thumb-active: #ffffff;
+
   /* Nested radii */
   --radius-panel: 16px;
   --radius-card: 12px;
@@ -77,12 +81,24 @@
   --brass: #d8d8dc;
   --brass-soft: rgba(216, 216, 220, 0.12);
   --brass-border: rgba(216, 216, 220, 0.32);
+  --toggle-thumb: #e5e5ea;
+  --toggle-thumb-active: #0d0d0d;
 }
 
 [data-theme='noir'] .btn-primary,
 [data-theme='noir'] .num-pill.active,
 [data-theme='noir'] .segment-btn.active {
   color: #070708;
+}
+
+[data-theme='noir'] .switch {
+  background-color: #242428;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+[data-theme='noir'] .switch.checked {
+  background-color: #ffffff;
+  border-color: #ffffff;
 }
 
 *,
@@ -178,7 +194,7 @@ input:focus-visible {
   padding-inline: 16px;
   padding-bottom: 12px;
   gap: 20px;
-  animation: screenEnter var(--dur-base) var(--ease) both;
+  animation: screenEnter var(--dur-base) var(--ease) backwards;
 }
 
 @keyframes screenEnter {
@@ -617,8 +633,13 @@ input:focus-visible {
   width: 20px;
   height: 20px;
   border-radius: 10px;
-  background-color: #f4f0ec;
-  transition: transform var(--dur-fast) var(--ease);
+  background-color: var(--toggle-thumb);
+  transition: transform var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.switch.checked .switch-thumb {
+  background-color: var(--toggle-thumb-active);
 }
 
 [dir='rtl'] .switch.checked .switch-thumb {
@@ -921,21 +942,38 @@ input:focus-visible {
   border: 1px solid var(--border-subtle);
 }
 
-/* Modal */
+/* Modal (Portal-mounted to document.body, Android WebView GPU-safe) */
+@keyframes modalFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(8, 7, 10, 0.78);
+  background-color: rgba(6, 6, 8, 0.82);
   display: flex;
   align-items: flex-end;
   justify-content: center;
   z-index: 50;
-  padding: 16px;
+  padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+  isolation: isolate;
+  overscroll-behavior: contain;
+  animation: modalFadeIn 140ms var(--ease);
 }
 
 .modal-sheet {
   width: 100%;
   max-width: 440px;
+  max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 20px;
@@ -943,7 +981,10 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  animation: screenEnter var(--dur-fast) var(--ease) both;
+  isolation: isolate;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 /* Stack helpers */
@@ -1000,51 +1041,150 @@ input:focus-visible {
   color: var(--accent);
 }
 
-/* Host Display / TV Mode (wide landscape) */
+/* Host Display / TV Mode (strict single-screen 100dvh, internal scroll for players only) */
 .tv-overlay {
   position: fixed;
   inset: 0;
+  height: 100dvh;
+  max-height: 100dvh;
   z-index: 60;
   background-color: var(--bg-base);
   display: flex;
   flex-direction: column;
-  padding: calc(16px + var(--safe-top)) 24px calc(16px + var(--safe-bottom));
-  gap: 20px;
-  overflow-y: auto;
+  padding: calc(12px + var(--safe-top)) 20px calc(12px + var(--safe-bottom));
+  gap: 12px;
+  overflow: hidden;
 }
 
 .tv-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding-bottom: 12px;
+  gap: 10px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .tv-body {
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.35fr);
+  gap: 20px;
+  align-items: stretch;
 }
 
 .tv-main {
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+.tv-qr-card {
+  width: min(100%, 320px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: clamp(10px, 2.2dvh, 22px);
+  gap: clamp(6px, 1.4dvh, 12px);
+}
+
+.tv-qr-frame {
+  background-color: #ffffff;
+  padding: clamp(6px, 1.4dvh, 12px);
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tv-qr-img {
+  width: min(100%, 44dvh, 210px);
+  height: min(100%, 44dvh, 210px);
+  aspect-ratio: 1 / 1;
+  display: block;
+}
+
+.tv-room-code {
+  font-size: clamp(22px, 5.5dvh, 42px);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.tv-qr-hint {
+  font-size: clamp(12px, 2.5dvh, 16px);
+  line-height: 1.35;
+}
+
+.tv-players {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .tv-players-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
   gap: 10px;
+  align-content: start;
+  padding-bottom: 4px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 640px) and (orientation: portrait) {
   .tv-body {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+}
+
+/* Compact spacing on short landscape mobile screens */
+@media (max-height: 500px) {
+  .top-bar {
+    min-height: calc(44px + var(--safe-top));
+    padding-top: calc(4px + var(--safe-top));
+    padding-bottom: 4px;
+  }
+
+  .screen-footer {
+    padding-top: 8px;
+    padding-bottom: calc(8px + var(--safe-bottom));
+    gap: 6px;
+  }
+
+  .screen-footer .btn {
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .tv-overlay {
+    padding: calc(8px + var(--safe-top)) 14px calc(8px + var(--safe-bottom));
+    gap: 8px;
+  }
+
+  .tv-header {
+    padding-bottom: 6px;
+  }
+
+  .tv-qr-img {
+    width: min(100%, 42dvh, 160px);
+    height: min(100%, 42dvh, 160px);
   }
 }

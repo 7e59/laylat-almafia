@@ -4,6 +4,7 @@ import {
   type GroupStatsMap,
 } from '../../storage/persistence';
 import { CloseIcon, TrophyIcon } from '../icons/Icons';
+import { ModalPortal } from './ModalPortal';
 
 interface CumulativeTitlesModalProps {
   open: boolean;
@@ -26,17 +27,14 @@ export const CumulativeTitlesModal: React.FC<CumulativeTitlesModalProps> = ({
   const hasStats = Object.keys(stats).length > 0;
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="titles-modal-title"
-      onClick={() => {
+    <ModalPortal
+      open={open}
+      labelledBy="titles-modal-title"
+      onClose={() => {
         setConfirmReset(false);
         onClose();
       }}
     >
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="row-between">
           <div className="row-center" style={{ color: 'var(--brass)' }}>
             <TrophyIcon size={20} />
@@ -130,7 +128,6 @@ export const CumulativeTitlesModal: React.FC<CumulativeTitlesModalProps> = ({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </ModalPortal>
   );
 };

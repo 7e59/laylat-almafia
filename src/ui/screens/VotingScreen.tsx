@@ -151,7 +151,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
                       className="text-secondary"
                       style={{ margin: '6px 0 0', color: '#f08a8a' }}
                     >
-                      وخرج معه شريكه <bdi>{lover.name}</bdi> (العفويين)
+                      وخرج معه شريكه <bdi>{lover.name}</bdi> (العاشقان)
                     </p>
                   );
                 })}

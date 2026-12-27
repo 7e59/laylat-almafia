@@ -14,6 +14,7 @@ import type { AppTheme, GroupStatsMap } from '../../storage/persistence';
 import { computeCumulativeTitles } from '../../storage/persistence';
 import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
 import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
+import { ModalPortal } from '../components/ModalPortal';
 import { RoleModal } from '../components/RoleModal';
 import { TopBar } from '../components/TopBar';
 
@@ -147,7 +148,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        {hasResumableGame && !showGuide && (
+        {hasResumableGame && (
           <section className="surface-card accent-tint stack-xs" aria-label="استئناف الجولة">
             <span style={{ fontWeight: 600, fontSize: 15 }}>
               لديك جولة غير مكتملة محفوظة
@@ -173,7 +174,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </section>
         )}
 
-        {cumulativeTitles.length > 0 && !showGuide && (
+        {cumulativeTitles.length > 0 && (
           <section className="surface-card stack-sm" aria-label="ألقاب الشلة">
             <div className="row-between">
               <div className="row-center" style={{ color: 'var(--brass)' }}>
@@ -213,50 +214,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </section>
         )}
 
-        {showGuide && (
-          <section className="surface-card stack-sm" aria-label="دليل الأدوار">
-            <div className="row-between">
-              <h2 className="section-label">دليل الأدوار ({ALL_ROLE_ORDER.length})</h2>
-              <button
-                type="button"
-                className="text-muted"
-                onClick={() => setShowGuide(false)}
-              >
-                إخفاء
-              </button>
-            </div>
-            <div className="stack-xs">
-              {ALL_ROLE_ORDER.map((roleId) => {
-                const role = ROLES[roleId];
-                return (
-                  <button
-                    key={roleId}
-                    type="button"
-                    className="player-row selectable"
-                    onClick={() => setSelectedRole(roleId)}
-                  >
-                    <div className="player-row-start">
-                      <div
-                        className="role-crest-box"
-                        style={{ width: 36, height: 36, borderRadius: 8 }}
-                      >
-                        <RoleCrest role={roleId} size={18} />
-                      </div>
-                      <div className="stack-xs" style={{ gap: 2 }}>
-                        <span className="player-name" style={{ fontSize: 15 }}>
-                          {role.name}
-                        </span>
-                        <span className="text-muted">{role.shortDesc}</span>
-                      </div>
-                    </div>
-                    <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
         <div className="screen-footer">
           <button
             type="button"
@@ -278,10 +235,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <button
             type="button"
             className="btn btn-ghost btn-full"
-            onClick={() => setShowGuide((prev) => !prev)}
+            onClick={() => setShowGuide(true)}
           >
             <BookIcon size={18} />
-            <span>{showGuide ? 'إغلاق دليل الأدوار' : 'دليل الأدوار والقواعد'}</span>
+            <span>دليل الأدوار والقواعد ({ALL_ROLE_ORDER.length})</span>
           </button>
 
           <p
@@ -292,6 +249,55 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </p>
         </div>
 
+        <ModalPortal
+          open={showGuide}
+          onClose={() => setShowGuide(false)}
+          labelledBy="roles-guide-title"
+        >
+          <div className="row-between">
+            <h2 id="roles-guide-title" className="heading-lg" style={{ fontSize: 19 }}>
+              دليل الأدوار ({ALL_ROLE_ORDER.length})
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShowGuide(false)}
+              aria-label="إغلاق"
+            >
+              <CloseIcon size={18} />
+            </button>
+          </div>
+          <div className="stack-xs">
+            {ALL_ROLE_ORDER.map((roleId) => {
+              const role = ROLES[roleId];
+              return (
+                <button
+                  key={roleId}
+                  type="button"
+                  className="player-row selectable"
+                  onClick={() => setSelectedRole(roleId)}
+                >
+                  <div className="player-row-start">
+                    <div
+                      className="role-crest-box"
+                      style={{ width: 36, height: 36, borderRadius: 8 }}
+                    >
+                      <RoleCrest role={roleId} size={18} />
+                    </div>
+                    <div className="stack-xs" style={{ gap: 2 }}>
+                      <span className="player-name" style={{ fontSize: 15 }}>
+                        {role.name}
+                      </span>
+                      <span className="text-muted">{role.shortDesc}</span>
+                    </div>
+                  </div>
+                  <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </ModalPortal>
+
         <RoleModal roleId={selectedRole} onClose={() => setSelectedRole(null)} />
 
         <CumulativeTitlesModal
@@ -301,123 +307,117 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onClose={() => setTitlesOpen(false)}
         />
 
-        {prefsOpen && (
-          <div
-            className="modal-backdrop"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="app-prefs-title"
-            onClick={() => setPrefsOpen(false)}
-          >
-            <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-              <div className="row-between">
-                <h2 id="app-prefs-title" className="heading-lg" style={{ fontSize: 19 }}>
-                  إعدادات التطبيق
-                </h2>
+        <ModalPortal
+          open={prefsOpen}
+          onClose={() => setPrefsOpen(false)}
+          labelledBy="app-prefs-title"
+        >
+          <div className="row-between">
+            <h2 id="app-prefs-title" className="heading-lg" style={{ fontSize: 19 }}>
+              إعدادات التطبيق
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setPrefsOpen(false)}
+              aria-label="إغلاق"
+            >
+              <CloseIcon size={18} />
+            </button>
+          </div>
+
+          <div className="stack-xs">
+            <span className="section-label">مظهر الألوان</span>
+            <div className="stack-xs">
+              {THEME_OPTIONS.map((opt) => (
                 <button
+                  key={opt.id}
                   type="button"
-                  className="icon-btn"
-                  onClick={() => setPrefsOpen(false)}
-                  aria-label="إغلاق"
+                  className={`player-row selectable ${
+                    theme === opt.id ? 'selected' : ''
+                  }`}
+                  onClick={() => onChangeTheme(opt.id)}
                 >
-                  <CloseIcon size={18} />
+                  <div className="row-center">
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 7,
+                        backgroundColor: opt.dot,
+                        display: 'inline-block',
+                      }}
+                    />
+                    <span style={{ fontWeight: 500 }}>{opt.label}</span>
+                  </div>
+                  {theme === opt.id && (
+                    <span className="text-muted" style={{ color: 'var(--text-primary)' }}>
+                      مفعّل
+                    </span>
+                  )}
                 </button>
-              </div>
-
-              <div className="stack-xs">
-                <span className="section-label">مظهر الألوان</span>
-                <div className="stack-xs">
-                  {THEME_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`player-row selectable ${
-                        theme === opt.id ? 'selected' : ''
-                      }`}
-                      onClick={() => onChangeTheme(opt.id)}
-                    >
-                      <div className="row-center">
-                        <span
-                          style={{
-                            width: 14,
-                            height: 14,
-                            borderRadius: 7,
-                            backgroundColor: opt.dot,
-                            display: 'inline-block',
-                          }}
-                        />
-                        <span style={{ fontWeight: 500 }}>{opt.label}</span>
-                      </div>
-                      {theme === opt.id && (
-                        <span className="text-muted" style={{ color: 'var(--text-primary)' }}>
-                          مفعّل
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rule-row">
-                <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 500 }}>المؤثرات الصوتية والراوي</span>
-                  <span className="text-muted">صوت الراوي ونغمات الأحداث والنتائج</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!muted}
-                  aria-label="المؤثرات الصوتية والراوي"
-                  className={`switch ${!muted ? 'checked' : ''}`}
-                  onClick={toggleSound}
-                >
-                  <span className="switch-thumb" />
-                </button>
-              </div>
-
-              <div className="rule-row">
-                <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 500 }}>صوت الخلفية الليلي</span>
-                  <span className="text-muted">أجواء ليلية هادئة أثناء طور الليل</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={ambienceOn}
-                  aria-label="صوت الخلفية الليلي"
-                  className={`switch ${ambienceOn ? 'checked' : ''}`}
-                  onClick={toggleAmbience}
-                >
-                  <span className="switch-thumb" />
-                </button>
-              </div>
-
-              <div className="rule-row">
-                <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 500 }}>الاهتزاز التفاعلي</span>
-                  <span className="text-muted">اهتزاز خفيف عند كشف البطاقة والتصويت</span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={hapticsOn}
-                  aria-label="الاهتزاز التفاعلي"
-                  className={`switch ${hapticsOn ? 'checked' : ''}`}
-                  onClick={toggleHaptics}
-                >
-                  <span className="switch-thumb" />
-                </button>
-              </div>
-
-              <div className="row-between text-muted" style={{ paddingTop: 4 }}>
-                <span>الإصدار</span>
-                <span className="tabular">
-                  <bdi>v{APP_CONFIG.version}</bdi>
-                </span>
-              </div>
+              ))}
             </div>
           </div>
-        )}
+
+          <div className="rule-row">
+            <div className="stack-xs" style={{ gap: 2 }}>
+              <span style={{ fontWeight: 500 }}>المؤثرات الصوتية والراوي</span>
+              <span className="text-muted">صوت الراوي ونغمات الأحداث والنتائج</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!muted}
+              aria-label="المؤثرات الصوتية والراوي"
+              className={`switch ${!muted ? 'checked' : ''}`}
+              onClick={toggleSound}
+            >
+              <span className="switch-thumb" />
+            </button>
+          </div>
+
+          <div className="rule-row">
+            <div className="stack-xs" style={{ gap: 2 }}>
+              <span style={{ fontWeight: 500 }}>صوت الخلفية الليلي</span>
+              <span className="text-muted">أجواء ليلية هادئة أثناء طور الليل</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={ambienceOn}
+              aria-label="صوت الخلفية الليلي"
+              className={`switch ${ambienceOn ? 'checked' : ''}`}
+              onClick={toggleAmbience}
+            >
+              <span className="switch-thumb" />
+            </button>
+          </div>
+
+          <div className="rule-row">
+            <div className="stack-xs" style={{ gap: 2 }}>
+              <span style={{ fontWeight: 500 }}>الاهتزاز التفاعلي</span>
+              <span className="text-muted">اهتزاز خفيف عند كشف البطاقة والتصويت</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hapticsOn}
+              aria-label="الاهتزاز التفاعلي"
+              className={`switch ${hapticsOn ? 'checked' : ''}`}
+              onClick={toggleHaptics}
+            >
+              <span className="switch-thumb" />
+            </button>
+          </div>
+
+          <div className="row-between text-muted" style={{ paddingTop: 4 }}>
+            <span>الإصدار</span>
+            <span className="tabular">
+              <bdi>v{APP_CONFIG.version}</bdi>
+            </span>
+          </div>
+        </ModalPortal>
       </main>
     </>
   );

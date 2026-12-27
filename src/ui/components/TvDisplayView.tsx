@@ -82,18 +82,18 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
         {/* Main center status / QR / Timer / Announcements */}
         <div className="tv-main">
           {snapshot.stage === 'lobby' && qrDataUrl && (
-            <div className="surface-card brass-tint stack-md" style={{ alignItems: 'center', padding: 28 }}>
-              <div style={{ backgroundColor: '#ffffff', padding: 14, borderRadius: 16 }}>
+            <div className="surface-card brass-tint tv-qr-card">
+              <div className="tv-qr-frame">
                 <img
                   src={qrDataUrl}
                   alt="رمز QR للغرفة"
-                  style={{ width: 220, height: 220, display: 'block' }}
+                  className="tv-qr-img"
                 />
               </div>
-              <div className="heading-xl tabular" dir="ltr" style={{ fontSize: 44 }}>
+              <div className="tv-room-code tabular" dir="ltr">
                 {snapshot.roomCode}
               </div>
-              <span className="text-secondary" style={{ fontSize: 18 }}>
+              <span className="tv-qr-hint text-secondary">
                 امسح الرمز للانضمام من الأندرويد أو الآيفون
               </span>
             </div>
@@ -190,7 +190,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
 
         {/* Public Players Grid (Alive / Dead / Muted ONLY) */}
         <div className="tv-players">
-          <h3 className="section-label" style={{ fontSize: 18, marginBottom: 12 }}>
+          <h3 className="section-label" style={{ fontSize: 16, marginBottom: 10, flexShrink: 0 }}>
             اللاعبون ({snapshot.players.length})
           </h3>
           <div className="tv-players-grid">
@@ -200,11 +200,13 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                 <div
                   key={p.id}
                   className={`player-row ${p.alive ? '' : 'dead'}`}
-                  style={{ minHeight: 56, paddingInline: 14 }}
+                  style={{ minHeight: 46, paddingInline: 12, paddingBlock: 6 }}
                 >
                   <div className="player-row-start">
-                    <span className="seat-badge">{p.seatNumber}</span>
-                    <span className="player-name" style={{ fontSize: 18 }}>
+                    <span className="seat-badge" style={{ width: 30, height: 30, fontSize: 13 }}>
+                      {p.seatNumber}
+                    </span>
+                    <span className="player-name" style={{ fontSize: 15 }}>
                       <bdi>{p.name}</bdi>
                     </span>
                   </div>
@@ -212,7 +214,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                     {isMuted && (
                       <span className="team-tag neutral">مُخرَس</span>
                     )}
-                    {!p.alive && <SkullIcon size={18} />}
+                    {!p.alive && <SkullIcon size={16} />}
                   </div>
                 </div>
               );
