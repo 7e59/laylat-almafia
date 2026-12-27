@@ -37,6 +37,8 @@ import {
   type AppTheme,
   type GroupStatsMap,
 } from './storage/persistence';
+import { stopNarrator } from './audio/narrator';
+import { stopNightAmbience } from './audio/soundEngine';
 import { releaseScreenWakeLock, requestScreenWakeLock } from './utils/wakeLock';
 import { DiscussionScreen } from './ui/screens/DiscussionScreen';
 import { GameOverScreen } from './ui/screens/GameOverScreen';
@@ -155,6 +157,11 @@ export const App: React.FC = () => {
       saveActiveLocalGame(game);
     }
   }, [game]);
+
+  // Stop any playing narrator clip immediately on screen/phase transition
+  useEffect(() => {
+    stopNarrator();
+  }, [game.phase, roomMode.open]);
 
   // Keep screen awake during Night & Discussion phases
   useEffect(() => {
@@ -535,6 +542,8 @@ export const App: React.FC = () => {
   const requestExit = () => setConfirmExitOpen(true);
 
   const confirmExit = () => {
+    stopNarrator();
+    stopNightAmbience();
     setConfirmExitOpen(false);
     saveActiveLocalGame(null);
     setResumableGame(null);

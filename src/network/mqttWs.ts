@@ -85,6 +85,7 @@ export class MqttWsClient {
   private connectedOnce = false;
   private pingTimer: number | null = null;
   private reconnectTimer: number | null = null;
+  private connackTimer: number | null = null;
   private subscriptions = new Set<string>();
   private rxBuf = new Uint8Array(0);
   private opts: MqttWsOptions;
@@ -128,9 +129,13 @@ export class MqttWsClient {
 
       const openTimeout = window.setTimeout(() => {
         if (ws.readyState !== WebSocket.OPEN) {
-          ws.close();
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
         }
-      }, 6000);
+      }, 5000);
 
       ws.onopen = () => {
         window.clearTimeout(openTimeout);
@@ -138,6 +143,17 @@ export class MqttWsClient {
           ws.close();
           return;
         }
+        // Guard against sockets that open on mobile networks but stall before MQTT CONNACK
+        this.clearConnackTimer();
+        this.connackTimer = window.setTimeout(() => {
+          if (!this.closed && this.ws === ws) {
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+          }
+        }, 5000);
         ws.send(buildConnectPacket(this.opts.clientId));
       };
 
@@ -164,6 +180,7 @@ export class MqttWsClient {
 
       ws.onclose = () => {
         window.clearTimeout(openTimeout);
+        this.clearConnackTimer();
         this.clearPing();
         if (this.closed) return;
 
@@ -213,6 +230,7 @@ export class MqttWsClient {
 
       if (type === 2) {
         // CONNACK
+        this.clearConnackTimer();
         if (body.length >= 2 && body[1] === 0) {
           this.connectedOnce = true;
           this.startPing();
@@ -220,6 +238,12 @@ export class MqttWsClient {
             this.sendSubscribe(topic);
           }
           this.opts.onConnect();
+        } else {
+          try {
+            this.ws?.close();
+          } catch {
+            // ignore
+          }
         }
       } else if (type === 3) {
         // PUBLISH
@@ -252,6 +276,13 @@ export class MqttWsClient {
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+  }
+
+  private clearConnackTimer() {
+    if (this.connackTimer !== null) {
+      window.clearTimeout(this.connackTimer);
+      this.connackTimer = null;
     }
   }
 
@@ -294,6 +325,7 @@ export class MqttWsClient {
 
   destroy() {
     this.closed = true;
+    this.clearConnackTimer();
     this.clearPing();
     if (this.onVisibility && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibility);

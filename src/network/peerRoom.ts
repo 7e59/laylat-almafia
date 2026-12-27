@@ -4,6 +4,7 @@ import type { ClientToHostMsg, HostToClientMsg } from './roomProtocol';
 const MQTT_BROKERS = [
   'wss://broker.emqx.io:8084/mqtt',
   'wss://broker.hivemq.com:8884/mqtt',
+  'wss://test.mosquitto.org:8081/mqtt',
 ];
 
 const TOPIC_PREFIX = 'laylat-almafia/v2';
@@ -43,7 +44,22 @@ export function createHostRoom(callbacks: {
   const c2hTopic = `${baseTopic}/c2h`;
   const broadcastTopic = `${baseTopic}/broadcast`;
   let openedOnce = false;
+  let hostDestroyed = false;
   let hostPingTimer: number | null = null;
+  let openGuardTimer: number | null = window.setTimeout(() => {
+    if (!openedOnce && !hostDestroyed) {
+      hostDestroyed = true;
+      client.destroy();
+      callbacks.onError('تعذّر فتح الغرفة خلال المهلة المحددة — تأكد من الاتصال بالإنترنت وحاول مجدداً');
+    }
+  }, 12000);
+
+  const clearOpenGuard = () => {
+    if (openGuardTimer !== null) {
+      window.clearTimeout(openGuardTimer);
+      openGuardTimer = null;
+    }
+  };
 
   const startHostPing = () => {
     if (hostPingTimer !== null) return;
@@ -69,6 +85,7 @@ export function createHostRoom(callbacks: {
       callbacks.onConnectionStateChange?.(true);
       if (!openedOnce) {
         openedOnce = true;
+        clearOpenGuard();
         callbacks.onOpen(roomCode);
       }
     },
@@ -100,7 +117,8 @@ export function createHostRoom(callbacks: {
       }
     },
     onError: (msg) => {
-      if (!openedOnce) {
+      clearOpenGuard();
+      if (!openedOnce && !hostDestroyed) {
         callbacks.onError(msg);
       }
     },
@@ -115,6 +133,8 @@ export function createHostRoom(callbacks: {
       client.publish(broadcastTopic, JSON.stringify(msg));
     },
     destroy: () => {
+      hostDestroyed = true;
+      clearOpenGuard();
       stopHostPing();
       try {
         client.publish(broadcastTopic, JSON.stringify({ type: 'room_closed' }));
@@ -207,7 +227,7 @@ export function joinHostRoom(
         // Re-sync after a transient disconnect so we get latest state & private/ghost data
         timers.push(window.setTimeout(sendJoinPacket, 250));
       } else {
-        for (const delay of [250, 2000, 4000, 6000, 8500, 11000, 14000]) {
+        for (const delay of [200, 1500, 3000, 5000, 7500, 10000]) {
           timers.push(window.setTimeout(sendJoinPacket, delay));
         }
         timers.push(
@@ -218,7 +238,7 @@ export function joinHostRoom(
               );
               client.destroy();
             }
-          }, 18000)
+          }, 12000)
         );
       }
     },

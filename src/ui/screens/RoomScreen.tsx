@@ -251,8 +251,36 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   // Controllers & Host authoritative refs
   const hostCtrlRef = useRef<HostRoomController | null>(null);
   const clientCtrlRef = useRef<ClientRoomController | null>(null);
+  const connectTimeoutRef = useRef<number | null>(null);
   const voiceEnabledRef = useRef(voiceEnabled);
   voiceEnabledRef.current = voiceEnabled;
+
+  const clearConnectTimeout = () => {
+    if (connectTimeoutRef.current !== null) {
+      window.clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
+    }
+  };
+
+  const destroyActiveControllers = () => {
+    clearConnectTimeout();
+    if (hostCtrlRef.current) {
+      try {
+        hostCtrlRef.current.destroy();
+      } catch {
+        // ignore
+      }
+      hostCtrlRef.current = null;
+    }
+    if (clientCtrlRef.current) {
+      try {
+        clientCtrlRef.current.destroy();
+      } catch {
+        // ignore
+      }
+      clientCtrlRef.current = null;
+    }
+  };
 
   const hostStateRef = useRef<{
     roomCode: string;
@@ -376,8 +404,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       stopNarrator();
       stopNightAmbience();
       void releaseScreenWakeLock();
-      hostCtrlRef.current?.destroy();
-      clientCtrlRef.current?.destroy();
+      destroyActiveControllers();
     };
   }, []);
 
@@ -949,12 +976,22 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
   const handleStartHost = (takeoverSnapshot?: RoomPublicSnapshot) => {
     unlockNarratorAudio();
+    destroyActiveControllers();
     const cleanName = myName.trim() || 'المضيف';
     setErrorMsg(null);
     setConnecting(!takeoverSnapshot);
 
+    if (!takeoverSnapshot) {
+      connectTimeoutRef.current = window.setTimeout(() => {
+        destroyActiveControllers();
+        setConnecting(false);
+        setErrorMsg('انتهت مهلة فتح الغرفة — تحقق من الاتصال بالإنترنت واضغط إعادة المحاولة');
+      }, 12500);
+    }
+
     const ctrl = createHostRoom({
       onOpen: (code) => {
+        clearConnectTimeout();
         setConnecting(false);
         const hs = hostStateRef.current;
         hs.roomCode = code;
@@ -1130,6 +1167,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         }
       },
       onError: (msg) => {
+        clearConnectTimeout();
         setConnecting(false);
         setErrorMsg(msg);
       },
@@ -1176,8 +1214,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       setErrorMsg('أدخل رمز الغرفة المكوّن من 4 أرقام');
       return;
     }
+    destroyActiveControllers();
     setErrorMsg(null);
     setConnecting(true);
+
+    connectTimeoutRef.current = window.setTimeout(() => {
+      destroyActiveControllers();
+      setConnecting(false);
+      setErrorMsg('انتهت مهلة الاتصال بالغرفة — تأكد من الرمز والإنترنت ثم اضغط إعادة المحاولة');
+    }, 12500);
 
     const matchingReconnectId =
       reconnectId ??
@@ -1188,6 +1233,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       playerNameToUse,
       {
         onConnected: () => {
+          clearConnectTimeout();
           setConnecting(false);
           setConnectionLost(false);
           lastHostSeenRef.current = Date.now();
@@ -1260,6 +1306,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           setEntryMode('choose');
         },
         onError: (msg) => {
+          clearConnectTimeout();
           setConnecting(false);
           setErrorMsg(msg);
           if (autoReconnect) {
@@ -1781,12 +1828,21 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 disabled={connecting}
                 onClick={() => handleStartHost()}
               >
-                {connecting ? 'جاري فتح الغرفة…' : 'فتح الغرفة الآن'}
+                {connecting
+                  ? 'جاري فتح الغرفة…'
+                  : errorMsg
+                  ? 'إعادة المحاولة'
+                  : 'فتح الغرفة الآن'}
               </button>
               <button
                 type="button"
                 className="btn btn-ghost btn-full"
-                onClick={() => setEntryMode('choose')}
+                onClick={() => {
+                  destroyActiveControllers();
+                  setConnecting(false);
+                  setErrorMsg(null);
+                  setEntryMode('choose');
+                }}
               >
                 رجوع
               </button>
@@ -1838,12 +1894,21 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 disabled={connecting || joinCode.length !== 4}
                 onClick={() => handleJoinGuest()}
               >
-                {connecting ? 'جاري الاتصال…' : 'انضمام للغرفة'}
+                {connecting
+                  ? 'جاري الاتصال…'
+                  : errorMsg
+                  ? 'إعادة المحاولة'
+                  : 'انضمام للغرفة'}
               </button>
               <button
                 type="button"
                 className="btn btn-ghost btn-full"
-                onClick={() => setEntryMode('choose')}
+                onClick={() => {
+                  destroyActiveControllers();
+                  setConnecting(false);
+                  setErrorMsg(null);
+                  setEntryMode('choose');
+                }}
               >
                 رجوع
               </button>

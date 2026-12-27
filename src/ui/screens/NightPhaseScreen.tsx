@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   playNarratorClip,
   stopNarrator,
@@ -75,8 +75,11 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   onCompleteModeratorNight,
   onExit,
 }) => {
-  const alivePlayers = getAlivePlayers(players);
-  const nonMafiaAlive = alivePlayers.filter((p) => !isMafiaTeam(p.role));
+  const alivePlayers = useMemo(() => getAlivePlayers(players), [players]);
+  const nonMafiaAlive = useMemo(
+    () => alivePlayers.filter((p) => !isMafiaTeam(p.role)),
+    [alivePlayers]
+  );
   const maxKillsAllowed = Math.min(settings.killsPerNight, nonMafiaAlive.length);
 
   /* Moderator Mode state */
@@ -187,42 +190,61 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   const [modGamblerTarget, setModGamblerTarget] = useState<string | undefined>();
   const [modDetectiveHint, setModDetectiveHint] = useState<string | null>(null);
   const [modRolesRefOpen, setModRolesRefOpen] = useState(false);
+  const [advancingModStep, setAdvancingModStep] = useState(false);
+  const advancingModRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const isVoiceAuto = settings.nightMode === 'voice_auto';
-  const currentModStep = moderatorSteps[modStepIdx];
+  const safeModStepIdx =
+    moderatorSteps.length > 0
+      ? Math.min(modStepIdx, moderatorSteps.length - 1)
+      : 0;
+  const currentModStep = moderatorSteps[safeModStepIdx];
 
   useEffect(() => {
+    mountedRef.current = true;
     startNightAmbience();
     return () => {
+      mountedRef.current = false;
+      stopNarrator();
       stopNightAmbience();
     };
   }, []);
 
-  // Auto-play Gulf Arabic voice clips when nightMode === 'voice_auto'
+  // Reset moderator step state cleanly whenever a new round begins
+  useEffect(() => {
+    setModStepIdx(0);
+    setModActions({ mafiaTargets: [] });
+    setModDetectiveHint(null);
+    setAdvancingModStep(false);
+    advancingModRef.current = false;
+  }, [round]);
+
+  // Auto-play Arabic noir voice clips when nightMode === 'voice_auto'
   useEffect(() => {
     if (!isVoiceAuto || !currentModStep) return;
     let cancelled = false;
     const playStepVoice = async () => {
-      if (modStepIdx === 0) {
+      if (safeModStepIdx === 0) {
         await playNarratorClip('night_start');
         if (cancelled) return;
       }
       await playNarratorClip(`${currentModStep.id}_wake` as NarratorClipId);
     };
-    playStepVoice();
+    void playStepVoice();
     return () => {
       cancelled = true;
       stopNarrator();
     };
-  }, [isVoiceAuto, modStepIdx, currentModStep?.id, round]);
+  }, [isVoiceAuto, safeModStepIdx, currentModStep?.id, round]);
 
   /* Pass-and-Play state */
-  const currentPlayer = alivePlayers[currentAliveIndex];
-  const role = ROLES[currentPlayer.role];
+  const currentPlayer = alivePlayers[currentAliveIndex] ?? alivePlayers[0];
+  const role = currentPlayer ? ROLES[currentPlayer.role] : ROLES.citizen;
 
   const [unlocked, setUnlocked] = useState(false);
   const [selectedTargets, setSelectedTargets] = useState<string[]>(
-    isMafiaTeam(currentPlayer.role) ? nightActions.mafiaTargets : []
+    currentPlayer && isMafiaTeam(currentPlayer.role) ? nightActions.mafiaTargets : []
   );
   const [spyMode, setSpyMode] = useState<SpyNightChoice | null>(null);
   const [singleTarget, setSingleTarget] = useState<string | null>(null);
@@ -245,8 +267,8 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
 
   /* Moderator & Voice Auto Mode Renderer */
   if (settings.nightMode === 'moderator' || settings.nightMode === 'voice_auto') {
-    const step = moderatorSteps[modStepIdx];
-    const isLastStep = modStepIdx >= moderatorSteps.length - 1;
+    const step = moderatorSteps[safeModStepIdx];
+    const isLastStep = safeModStepIdx >= moderatorSteps.length - 1;
 
     const toggleModMafiaTarget = (id: string) => {
       setModActions((prev) => {
@@ -266,23 +288,52 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     };
 
     const advanceModStep = async () => {
+      if (advancingModRef.current) return;
+      advancingModRef.current = true;
+      setAdvancingModStep(true);
       playConfirm();
+      stopNarrator();
       setModDetectiveHint(null);
-      if (isVoiceAuto && step) {
-        await playNarratorClip(`${step.id}_sleep` as NarratorClipId);
-      }
-      if (isLastStep) {
-        if (isVoiceAuto) {
-          await playNarratorClip('morning_wake');
+      try {
+        if (isVoiceAuto && step) {
+          await playNarratorClip(`${step.id}_sleep` as NarratorClipId);
         }
-        onCompleteModeratorNight(modActions, modGamblerTarget);
-      } else {
-        setModStepIdx((i) => i + 1);
+        if (!mountedRef.current) return;
+        if (isLastStep) {
+          if (isVoiceAuto) {
+            await playNarratorClip('morning_wake');
+          }
+          if (!mountedRef.current) return;
+          onCompleteModeratorNight(modActions, modGamblerTarget);
+        } else {
+          setModStepIdx((i) => Math.min(i + 1, moderatorSteps.length - 1));
+        }
+      } finally {
+        advancingModRef.current = false;
+        if (mountedRef.current) {
+          setAdvancingModStep(false);
+        }
       }
     };
 
     if (!step) {
-      return null;
+      return (
+        <>
+          <TopBar
+            startSlot={<span className="text-secondary tabular">الليلة {round}</span>}
+            onExit={onExit}
+          />
+          <main className="screen" style={{ justifyContent: 'center', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-full"
+              onClick={() => onCompleteModeratorNight(modActions, modGamblerTarget)}
+            >
+              إنهاء الليلة وإعلان النتائج
+            </button>
+          </main>
+        </>
+      );
     }
 
     const stepCandidates =
@@ -366,7 +417,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                 <span style={{ fontWeight: 600 }}>{step.title}</span>
               </div>
               <span className="text-muted tabular">
-                {modStepIdx + 1} من {moderatorSteps.length}
+                {safeModStepIdx + 1} من {moderatorSteps.length}
               </span>
             </div>
             <p className="text-secondary" style={{ margin: 0 }}>
@@ -444,10 +495,14 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
             <button
               type="button"
               className="btn btn-primary btn-full"
-              disabled={!canAdvance}
+              disabled={!canAdvance || advancingModStep}
               onClick={advanceModStep}
             >
-              {isLastStep ? 'إنهاء الليلة وإعلان النتائج' : 'الدور الليلي التالي'}
+              {advancingModStep
+                ? 'جاري الانتقال...'
+                : isLastStep
+                ? 'إنهاء الليلة وإعلان النتائج'
+                : 'الدور الليلي التالي'}
             </button>
           </div>
         </main>
@@ -505,6 +560,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   }
 
   /* Pass-and-Play Renderer */
+  if (!currentPlayer) {
+    return null;
+  }
+
   const resetLocal = () => {
     setUnlocked(false);
     setSelectedTargets([]);

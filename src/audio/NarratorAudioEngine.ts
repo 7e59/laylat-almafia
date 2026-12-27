@@ -12,6 +12,7 @@ import { duckNightAmbience, isSoundMuted } from './soundEngine';
 export class NarratorAudioEngine {
   private audio: HTMLAudioElement | null = null;
   private currentCleanup: (() => void) | null = null;
+  private playSeq = 0;
   private unlocked = false;
   private allowSpeechFallback = false;
   private gestureBound = false;
@@ -84,13 +85,27 @@ export class NarratorAudioEngine {
   }
 
   public stop(): void {
+    this.playSeq += 1;
     if (this.currentCleanup) {
       this.currentCleanup();
       this.currentCleanup = null;
     }
     if (this.audio) {
       this.audio.pause();
-      this.audio.currentTime = 0;
+      try {
+        this.audio.currentTime = 0;
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
     }
     duckNightAmbience(false);
   }
@@ -139,21 +154,23 @@ export class NarratorAudioEngine {
     const entry = NARRATOR_MANIFEST[clipId];
     if (!entry) return;
 
+    const mySeq = this.playSeq;
     duckNightAmbience(true);
     try {
       // 1. Try studio clip in public/audio/narrator/<id>.mp3
       const primaryOk = await this.playUrl(this.resolveUrl(entry.file));
-      if (primaryOk) return;
+      if (primaryOk || this.playSeq !== mySeq) return;
 
       // 2. Seamless fallback to existing offline MP3 in public/audio/gulf/<id>.mp3
       if (entry.legacyFile) {
         const legacyOk = await this.playUrl(this.resolveUrl(entry.legacyFile));
-        if (legacyOk) return;
+        if (legacyOk || this.playSeq !== mySeq) return;
       }
 
       // 3. Optional speechSynthesis fallback (disabled by default)
       if (
         this.allowSpeechFallback &&
+        this.playSeq === mySeq &&
         typeof window !== 'undefined' &&
         'speechSynthesis' in window
       ) {
@@ -167,7 +184,9 @@ export class NarratorAudioEngine {
         });
       }
     } finally {
-      duckNightAmbience(false);
+      if (this.playSeq === mySeq) {
+        duckNightAmbience(false);
+      }
     }
   }
 }

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { playNarratorClip, unlockNarratorAudio } from '../../audio/narrator';
+import React, { useEffect, useState } from 'react';
+import { playNarratorClip, stopNarrator, unlockNarratorAudio } from '../../audio/narrator';
 import { APP_CONFIG } from '../../config/app';
 import {
   computeAutoBalancedSettings,
@@ -51,6 +51,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const [disabledHint, setDisabledHint] = useState<string | null>(null);
   const [autoBalanceHint, setAutoBalanceHint] = useState<string | null>(null);
   const [houseRulesOpen, setHouseRulesOpen] = useState(false);
+
+  // Stop any narrator preview audio immediately when leaving SetupScreen
+  useEffect(() => {
+    return () => {
+      stopNarrator();
+    };
+  }, []);
 
   const maxMafia = getMaxMafiaForPlayers(settings.playerCount);
   const slots = countRoleSlots(settings);

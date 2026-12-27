@@ -357,4 +357,57 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(detResult.label).toBe('من المافيا');
     expect(detResult.label).not.toContain('الجاسوس');
   });
+
+  it('جولة ليل كاملة لـ 5 لاعبين (مافيا ← طبيب ← محقق ← الفجر) تنتقل بسلاسة بدون انهيار', () => {
+    const players: Player[] = [
+      makePlayer('p1', 'خالد', 'mafia', 1),
+      makePlayer('p2', 'فيصل', 'doctor', 2),
+      makePlayer('p3', 'عمر', 'detective', 3),
+      makePlayer('p4', 'سارة', 'citizen', 4),
+      makePlayer('p5', 'هند', 'citizen', 5),
+    ];
+    const baseState: GameState = {
+      ...createInitialGameState({
+        ...createDefaultSettings(),
+        playerCount: 5,
+        mafiaCount: 1,
+        nightMode: 'voice_auto',
+      }),
+      players,
+    };
+
+    // Step 1: Mafia targets p4
+    // Step 2: Doctor saves p5 (different target)
+    // Step 3: Detective inspects p1 (Mafia)
+    const detInspect = inspectPlayerForDetective(players[0]);
+    expect(detInspect.isMafia).toBe(true);
+
+    const nightRes = resolveNightPhase({
+      ...baseState,
+      nightActions: {
+        mafiaTargets: ['p4'],
+        doctorTargetId: 'p5',
+        detectiveTargetId: 'p1',
+      },
+    });
+
+    expect(nightRes.outcome.killedPlayerIds).toEqual(['p4']);
+    expect(nightRes.outcome.savedCount).toBe(0);
+    expect(nightRes.players.filter((p) => p.alive)).toHaveLength(4);
+    expect(nightRes.winner).toBeNull();
+
+    // Verify doctor saving the exact mafia target results in 0 deaths and no crash
+    const savedNight = resolveNightPhase({
+      ...baseState,
+      nightActions: {
+        mafiaTargets: ['p4'],
+        doctorTargetId: 'p4',
+        detectiveTargetId: 'p1',
+      },
+    });
+    expect(savedNight.outcome.killedPlayerIds).toEqual([]);
+    expect(savedNight.outcome.savedCount).toBe(1);
+    expect(savedNight.players.filter((p) => p.alive)).toHaveLength(5);
+    expect(savedNight.winner).toBeNull();
+  });
 });
