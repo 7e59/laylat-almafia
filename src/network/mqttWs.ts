@@ -86,9 +86,26 @@ export class MqttWsClient {
   private subscriptions = new Set<string>();
   private rxBuf = new Uint8Array(0);
   private opts: MqttWsOptions;
+  private onVisibility: (() => void) | null = null;
 
   constructor(opts: MqttWsOptions) {
     this.opts = opts;
+    if (typeof document !== 'undefined') {
+      this.onVisibility = () => {
+        if (
+          document.visibilityState === 'visible' &&
+          !this.closed &&
+          (!this.ws || this.ws.readyState === WebSocket.CLOSED)
+        ) {
+          if (this.reconnectTimer !== null) {
+            window.clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          this.openSocket();
+        }
+      };
+      document.addEventListener('visibilitychange', this.onVisibility);
+    }
     this.openSocket();
   }
 
@@ -143,15 +160,18 @@ export class MqttWsClient {
         this.clearPing();
         if (this.closed) return;
 
-        // Rotate broker URL and reconnect automatically
-        this.urlIndex += 1;
-        if (!this.connectedOnce && this.urlIndex >= this.opts.urls.length) {
-          this.opts.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
-          return;
+        // If we already connected to this broker, stay pinned to the SAME broker
+        // so Host and Guests never split onto different brokers after a brief mobile pause.
+        if (!this.connectedOnce) {
+          this.urlIndex += 1;
+          if (this.urlIndex >= this.opts.urls.length) {
+            this.opts.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
+            return;
+          }
         }
         this.reconnectTimer = window.setTimeout(() => {
           this.openSocket();
-        }, 1200);
+        }, 1000);
       };
     } catch {
       this.opts.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
@@ -250,6 +270,10 @@ export class MqttWsClient {
   destroy() {
     this.closed = true;
     this.clearPing();
+    if (this.onVisibility && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility);
+      this.onVisibility = null;
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
