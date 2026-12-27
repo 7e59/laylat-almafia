@@ -119,7 +119,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               style={{ width: '100%', padding: '8px 12px', marginTop: 2 }}
             >
               <div className="text-muted" style={{ color: 'var(--brass)', marginBottom: 2 }}>
-                شريكك (العاشقان)
+                شريكك (العفويين)
               </div>
               <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
                 <bdi>{loverPartner.name}</bdi>

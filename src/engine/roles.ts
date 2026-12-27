@@ -88,7 +88,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
   },
   lovers: {
     id: 'lovers',
-    name: 'العاشقان',
+    name: 'العفويين',
     team: 'citizens',
     teamLabel: 'فريق المواطنين',
     shortDesc: 'يربط لاعبين ويخرجان معاً',

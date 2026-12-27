@@ -105,7 +105,7 @@ export const NightResultScreen: React.FC<NightResultScreenProps> = ({
                     )}
                     {isHeartbreak && (
                       <span className="text-secondary">
-                        خرج حزناً على إقصاء شريكه (العاشقان)
+                        خرج مع شريكه بعد إقصائه (العفويين)
                       </span>
                     )}
                   </div>

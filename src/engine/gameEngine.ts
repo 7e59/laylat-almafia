@@ -485,7 +485,7 @@ function applyLoverCascade(
       partner.eliminatedReason = 'lover_heartbreak';
       heartbrokenIds.push(partner.id);
       timelineEvents.push(
-        `خرج ${partner.name} (العاشقان) حزناً على إقصاء شريكه ${dead.name}`
+        `خرج ${partner.name} (العفويين) مع شريكه ${dead.name}`
       );
     }
   }
