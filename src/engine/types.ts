@@ -17,7 +17,7 @@ export type RoleId =
 
 export type SpecialRoleId = Exclude<RoleId, 'citizen' | 'mafia'>;
 
-export type NightMode = 'pass' | 'moderator';
+export type NightMode = 'pass' | 'voice_auto' | 'moderator';
 export type VotingMode = 'secret' | 'quick';
 export type AppThemeId = 'crimson' | 'midnight' | 'emerald';
 

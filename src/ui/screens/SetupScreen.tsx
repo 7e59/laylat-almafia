@@ -274,22 +274,32 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               <button
                 type="button"
                 className={`segment-btn ${settings.nightMode === 'pass' ? 'active' : ''}`}
-                style={{ fontSize: 13 }}
+                style={{ fontSize: 12 }}
                 onClick={() => update({ nightMode: 'pass' })}
               >
                 تمرير الجهاز
               </button>
               <button
                 type="button"
+                className={`segment-btn ${settings.nightMode === 'voice_auto' ? 'active' : ''}`}
+                style={{ fontSize: 12 }}
+                onClick={() => update({ nightMode: 'voice_auto' })}
+              >
+                راوي صوتي خليجي
+              </button>
+              <button
+                type="button"
                 className={`segment-btn ${settings.nightMode === 'moderator' ? 'active' : ''}`}
-                style={{ fontSize: 13 }}
+                style={{ fontSize: 12 }}
                 onClick={() => update({ nightMode: 'moderator' })}
               >
                 وضع الراوي
               </button>
             </div>
             <span className="text-muted">
-              {settings.nightMode === 'moderator'
+              {settings.nightMode === 'voice_auto'
+                ? 'ينادي التطبيق الأدوار تلقائياً بالصوت الخليجي (افتح عينك / غمّض عينك) دون الحاجة لراوٍ بشري'
+                : settings.nightMode === 'moderator'
                 ? 'شخص واحد يقرأ نصوص الليل ويسجل اختيارات الأدوار النشطة بسرعة دون تمرير الجهاز'
                 : 'يمرّر الجهاز على جميع اللاعبين الأحياء بسرية تامة دون الحاجة إلى راوٍ'}
             </span>

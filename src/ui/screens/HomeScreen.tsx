@@ -4,7 +4,7 @@ import { APP_CONFIG } from '../../config/app';
 import { ALL_ROLE_ORDER, ROLES } from '../../engine/roles';
 import type { RoleId } from '../../engine/types';
 import type { AppTheme, ScoreboardMap } from '../../storage/persistence';
-import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon } from '../icons/Icons';
+import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
 import { RoleModal } from '../components/RoleModal';
 import { TopBar } from '../components/TopBar';
 
@@ -14,6 +14,7 @@ interface HomeScreenProps {
   scoreboard: ScoreboardMap;
   onResetScoreboard: () => void;
   onStartSetup: () => void;
+  onOpenRooms: () => void;
 }
 
 const THEME_OPTIONS: { id: AppTheme; label: string; dot: string }[] = [
@@ -28,6 +29,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   scoreboard,
   onResetScoreboard,
   onStartSetup,
+  onOpenRooms,
 }) => {
   const [showGuide, setShowGuide] = useState(false);
   const [selectedRole, setSelectedRole] = useState<RoleId | null>(null);
@@ -199,12 +201,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="btn btn-primary btn-full"
             onClick={onStartSetup}
           >
-            بدء لعبة جديدة
+            لعب على جهاز واحد
           </button>
 
           <button
             type="button"
             className="btn btn-secondary btn-full"
+            onClick={onOpenRooms}
+          >
+            <UsersIcon size={18} />
+            <span>غرفة جماعية (كل لاعب بجواله)</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-full"
             onClick={() => setShowGuide((prev) => !prev)}
           >
             <BookIcon size={18} />

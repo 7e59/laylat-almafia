@@ -1,4 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  playNarratorClip,
+  stopNarrator,
+  type NarratorClipId,
+} from '../../audio/narrator';
 import { playConfirm } from '../../audio/soundEngine';
 import {
   getAlivePlayers,
@@ -147,6 +152,27 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   const [modDetectiveHint, setModDetectiveHint] = useState<string | null>(null);
   const [modRolesRefOpen, setModRolesRefOpen] = useState(false);
 
+  const isVoiceAuto = settings.nightMode === 'voice_auto';
+  const currentModStep = moderatorSteps[modStepIdx];
+
+  // Auto-play Gulf Arabic voice clips when nightMode === 'voice_auto'
+  useEffect(() => {
+    if (!isVoiceAuto || !currentModStep) return;
+    let cancelled = false;
+    const playStepVoice = async () => {
+      if (modStepIdx === 0) {
+        await playNarratorClip('night_start');
+        if (cancelled) return;
+      }
+      await playNarratorClip(`${currentModStep.id}_wake` as NarratorClipId);
+    };
+    playStepVoice();
+    return () => {
+      cancelled = true;
+      stopNarrator();
+    };
+  }, [isVoiceAuto, modStepIdx, currentModStep?.id, round]);
+
   /* Pass-and-Play state */
   const currentPlayer = alivePlayers[currentAliveIndex];
   const role = ROLES[currentPlayer.role];
@@ -163,8 +189,8 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     isAlert?: boolean;
   } | null>(null);
 
-  /* Moderator Mode Renderer */
-  if (settings.nightMode === 'moderator') {
+  /* Moderator & Voice Auto Mode Renderer */
+  if (settings.nightMode === 'moderator' || settings.nightMode === 'voice_auto') {
     const step = moderatorSteps[modStepIdx];
     const isLastStep = modStepIdx >= moderatorSteps.length - 1;
 
@@ -185,10 +211,16 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
       });
     };
 
-    const advanceModStep = () => {
+    const advanceModStep = async () => {
       playConfirm();
       setModDetectiveHint(null);
+      if (isVoiceAuto && step) {
+        await playNarratorClip(`${step.id}_sleep` as NarratorClipId);
+      }
       if (isLastStep) {
+        if (isVoiceAuto) {
+          await playNarratorClip('morning_wake');
+        }
         onCompleteModeratorNight(modActions, modGamblerTarget);
       } else {
         setModStepIdx((i) => i + 1);
@@ -258,7 +290,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
           endSlot={
             <span className="phase-badge night">
               <MicIcon size={15} />
-              <span>وضع الراوي</span>
+              <span>{isVoiceAuto ? 'راوي صوتي خليجي' : 'وضع الراوي'}</span>
             </span>
           }
           onExit={onExit}

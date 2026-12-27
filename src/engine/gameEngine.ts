@@ -199,7 +199,10 @@ export function sanitizeSettings(raw: GameSettings): GameSettings {
       raw.preventConsecutiveDoctorSave !== undefined
         ? Boolean(raw.preventConsecutiveDoctorSave)
         : true,
-    nightMode: raw.nightMode === 'moderator' ? 'moderator' : 'pass',
+    nightMode:
+      raw.nightMode === 'moderator' || raw.nightMode === 'voice_auto'
+        ? raw.nightMode
+        : 'pass',
     votingMode: raw.votingMode === 'quick' ? 'quick' : 'secret',
   };
 }

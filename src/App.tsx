@@ -40,6 +40,7 @@ import { NightPhaseScreen } from './ui/screens/NightPhaseScreen';
 import { NightResultScreen } from './ui/screens/NightResultScreen';
 import { PlayersScreen } from './ui/screens/PlayersScreen';
 import { RoleRevealScreen } from './ui/screens/RoleRevealScreen';
+import { RoomScreen } from './ui/screens/RoomScreen';
 import { SeatingScreen } from './ui/screens/SeatingScreen';
 import { SetupScreen } from './ui/screens/SetupScreen';
 import { VotingScreen } from './ui/screens/VotingScreen';
@@ -77,6 +78,14 @@ export const App: React.FC = () => {
   );
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  const [roomMode, setRoomMode] = useState<{ open: boolean; initialCode: string }>(() => {
+    if (typeof window === 'undefined') return { open: false, initialCode: '' };
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get('room') ?? '').replace(/\D/g, '').slice(0, 4);
+    return code.length === 4
+      ? { open: true, initialCode: code }
+      : { open: false, initialCode: '' };
+  });
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -407,6 +416,17 @@ export const App: React.FC = () => {
     }));
   };
 
+  if (roomMode.open) {
+    return (
+      <div className="app-shell">
+        <RoomScreen
+          initialRoomCode={roomMode.initialCode}
+          onExit={() => setRoomMode({ open: false, initialCode: '' })}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       {game.phase === 'home' && (
@@ -416,6 +436,7 @@ export const App: React.FC = () => {
           scoreboard={scoreboard}
           onResetScoreboard={handleResetScoreboard}
           onStartSetup={() => setGame((prev) => ({ ...prev, phase: 'setup' }))}
+          onOpenRooms={() => setRoomMode({ open: true, initialCode: '' })}
         />
       )}
 
