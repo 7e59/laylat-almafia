@@ -26,6 +26,7 @@ import {
   countRoleSlots,
   createDefaultSettings,
   createEmptyNightActions,
+  GAME_PRESETS,
   getAlivePlayers,
   getMaxMafiaForPlayers,
   getPublicRevealedRole,
@@ -40,6 +41,7 @@ import {
   sanitizeSettings,
 } from '../../engine/gameEngine';
 import { isMafiaTeam, ROLES, SPECIAL_ROLE_ORDER } from '../../engine/roles';
+import { KOFI_URL, openExternalUrl } from '../../utils/externalLinks';
 import { shareOrDownloadRecapCard } from '../../utils/recapCard';
 import { releaseScreenWakeLock, requestScreenWakeLock } from '../../utils/wakeLock';
 import type {
@@ -83,6 +85,7 @@ import {
   ChevronDownIcon,
   ClockIcon,
   CloseIcon,
+  CoffeeIcon,
   EyeIcon,
   InfoIcon,
   MoonIcon,
@@ -233,7 +236,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [lastWillSavedToast, setLastWillSavedToast] = useState(false);
   const [tvModeOpen, setTvModeOpen] = useState(false);
   const [privacyShieldOpen, setPrivacyShieldOpen] = useState(false);
+  const [roleTipOpen, setRoleTipOpen] = useState(false);
+  const [nightDecoyGuesses, setNightDecoyGuesses] = useState<Record<number, string>>({});
+  const [hostMigrationNotice, setHostMigrationNotice] = useState<string | null>(null);
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const lastHostSeenRef = useRef<number>(Date.now());
+  const snapshotRef = useRef<RoomPublicSnapshot | null>(null);
+  snapshotRef.current = snapshot;
   const [connectionLost, setConnectionLost] = useState(false);
   const [managePlayersOpen, setManagePlayersOpen] = useState(false);
   const [confirmKickPlayerId, setConfirmKickPlayerId] = useState<string | null>(null);
@@ -372,19 +381,24 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     };
   }, []);
 
-  // Ambient night audio & Screen Wake Lock during night / discussion stages
+  // Ambient night audio & automatic Screen Wake Lock (TV Mode, Host session, Night & Discussion)
   useEffect(() => {
     if (snapshot?.stage === 'night') {
       startNightAmbience();
     } else {
       stopNightAmbience();
     }
-    if (snapshot?.stage === 'night' || snapshot?.stage === 'discussion') {
+    const shouldKeepAwake =
+      tvModeOpen ||
+      (entryMode === 'host' && Boolean(snapshot)) ||
+      snapshot?.stage === 'night' ||
+      snapshot?.stage === 'discussion';
+    if (shouldKeepAwake) {
       void requestScreenWakeLock();
     } else {
       void releaseScreenWakeLock();
     }
-  }, [snapshot?.stage]);
+  }, [snapshot?.stage, Boolean(snapshot), tvModeOpen, entryMode]);
 
   // Live tick for synchronized discussion countdown & defense timer + last-10s warning chime
   useEffect(() => {
@@ -933,22 +947,65 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
   };
 
-  const handleStartHost = () => {
+  const handleStartHost = (takeoverSnapshot?: RoomPublicSnapshot) => {
     unlockNarratorAudio();
     const cleanName = myName.trim() || 'المضيف';
     setErrorMsg(null);
-    setConnecting(true);
+    setConnecting(!takeoverSnapshot);
 
     const ctrl = createHostRoom({
       onOpen: (code) => {
         setConnecting(false);
         const hs = hostStateRef.current;
         hs.roomCode = code;
-        hs.nextPlayerSeq = 2;
-        hs.stage = 'lobby';
-        hs.peers = [{ peerId: 'HOST', playerId: 'p_1', name: cleanName, connected: true }];
-        setMyPlayerId('p_1');
-        broadcastState();
+        if (takeoverSnapshot && myPlayerId) {
+          hs.stage = takeoverSnapshot.stage;
+          hs.round = takeoverSnapshot.round;
+          hs.settings = takeoverSnapshot.settings;
+          hs.history = takeoverSnapshot.history;
+          hs.winner = takeoverSnapshot.winner;
+          hs.discussionEndsAt = takeoverSnapshot.discussionEndsAt;
+          hs.defenseTimer = takeoverSnapshot.defenseTimer;
+          hs.activeChaosEvent = takeoverSnapshot.activeChaosEvent;
+          hs.lastDoctorTargetId = takeoverSnapshot.lastDoctorTargetId;
+          hs.lastMutedTargetId = takeoverSnapshot.lastMutedTargetId;
+          hs.mutedPlayerIdToday = takeoverSnapshot.mutedPlayerIdToday;
+          hs.lastNightOutcome = takeoverSnapshot.lastNightOutcome;
+          hs.lastVoteOutcome = takeoverSnapshot.lastVoteOutcome;
+          hs.nextPlayerSeq = Math.max(20, takeoverSnapshot.players.length + 5);
+          hs.peers = takeoverSnapshot.players
+            .filter((p) => !p.isHost)
+            .map((p) => ({
+              peerId: p.id === myPlayerId ? 'HOST' : `migrated_${p.id}`,
+              playerId: p.id,
+              name: p.name,
+              connected: true,
+              lastSeen: Date.now(),
+            }));
+          hs.players = takeoverSnapshot.players
+            .filter((p) => !p.isHost)
+            .map((p) => ({
+              id: p.id,
+              seatNumber: p.seatNumber,
+              name: p.name,
+              role:
+                p.id === myPlayerId && privateRole
+                  ? privateRole.role
+                  : p.revealedRole ?? 'citizen',
+              alive: p.alive,
+              eliminatedRound: p.eliminatedRound,
+            }));
+          setEntryMode('host');
+          setHostMigrationNotice('انقطع المضيف السابق — انتقلت إدارة الغرفة إليك تلقائياً');
+          window.setTimeout(() => setHostMigrationNotice(null), 5000);
+          broadcastState();
+        } else {
+          hs.nextPlayerSeq = 2;
+          hs.stage = 'lobby';
+          hs.peers = [{ peerId: 'HOST', playerId: 'p_1', name: cleanName, connected: true }];
+          setMyPlayerId('p_1');
+          broadcastState();
+        }
 
         const joinUrl = `${PUBLIC_WEB_URL}?room=${code}`;
         QRCode.toDataURL(joinUrl, {
@@ -1076,10 +1133,41 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         setConnecting(false);
         setErrorMsg(msg);
       },
-    });
+    }, takeoverSnapshot?.roomCode);
 
     hostCtrlRef.current = ctrl;
   };
+
+  const tryAutoMigrateHost = () => {
+    const snap = snapshotRef.current;
+    if (!snap || !myPlayerId || entryMode === 'host') return;
+    const candidates = snap.players
+      .filter((p) => !p.isHost && p.connected)
+      .sort((a, b) => a.seatNumber - b.seatNumber);
+    const nextHost = candidates[0];
+    if (!nextHost) return;
+    if (nextHost.id === myPlayerId) {
+      clientCtrlRef.current?.destroy();
+      clientCtrlRef.current = null;
+      handleStartHost(snap);
+    } else {
+      setHostMigrationNotice(`انتقلت إدارة الغرفة تلقائياً إلى ${nextHost.name}`);
+      window.setTimeout(() => setHostMigrationNotice(null), 5000);
+    }
+  };
+
+  // Guest watchdog: detect silent host drop (>28s) and trigger automatic host migration
+  useEffect(() => {
+    if (entryMode !== 'guest' || !snapshot) return;
+    lastHostSeenRef.current = Date.now();
+    const id = window.setInterval(() => {
+      if (Date.now() - lastHostSeenRef.current > 28000) {
+        lastHostSeenRef.current = Date.now();
+        tryAutoMigrateHost();
+      }
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, [entryMode, Boolean(snapshot), myPlayerId]);
 
   const handleJoinGuest = (overrideCode?: string, overrideName?: string, reconnectId?: string) => {
     const code = (overrideCode ?? joinCode).replace(/\D/g, '');
@@ -1102,6 +1190,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         onConnected: () => {
           setConnecting(false);
           setConnectionLost(false);
+          lastHostSeenRef.current = Date.now();
+        },
+        onHostActivity: () => {
+          lastHostSeenRef.current = Date.now();
+        },
+        onHostGone: () => {
+          tryAutoMigrateHost();
         },
         onConnectionStateChange: (ok) => {
           setConnectionLost(!ok);
@@ -1684,7 +1779,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 type="button"
                 className="btn btn-primary btn-full"
                 disabled={connecting}
-                onClick={handleStartHost}
+                onClick={() => handleStartHost()}
               >
                 {connecting ? 'جاري فتح الغرفة…' : 'فتح الغرفة الآن'}
               </button>
@@ -1894,33 +1989,96 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       />
     ) : null;
 
-  const connectionBannerNode = connectionLost ? (
-    <div
-      className="surface-card accent-tint row-between"
-      role="status"
-      style={{
-        padding: '10px 14px',
-        marginInline: 16,
-        marginTop: 10,
-      }}
-    >
-      <span style={{ fontSize: 13, fontWeight: 600 }}>
-        انقطع الاتصال — جاري إعادة الاتصال…
-      </span>
-      <button
-        type="button"
-        className="btn btn-secondary"
-        style={{ minHeight: 34, paddingInline: 12, fontSize: 12 }}
-        onClick={() => {
-          if (entryMode === 'guest') {
-            clientCtrlRef.current?.forceReconnect();
-          }
-        }}
-      >
-        إعادة المحاولة
-      </button>
-    </div>
-  ) : null;
+  const connectionBannerNode = (
+    <>
+      {hostMigrationNotice && (
+        <div
+          className="surface-card brass-tint"
+          role="status"
+          style={{
+            padding: '10px 14px',
+            marginInline: 16,
+            marginTop: 10,
+            textAlign: 'center',
+            fontSize: 13,
+            fontWeight: 600,
+            color: 'var(--brass)',
+          }}
+        >
+          {hostMigrationNotice}
+        </div>
+      )}
+      {connectionLost && (
+        <div
+          className="surface-card accent-tint row-between"
+          role="status"
+          style={{
+            padding: '10px 14px',
+            marginInline: 16,
+            marginTop: 10,
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600 }}>
+            انقطع الاتصال — جاري إعادة الاتصال…
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ minHeight: 34, paddingInline: 12, fontSize: 12 }}
+            onClick={() => {
+              if (entryMode === 'guest') {
+                clientCtrlRef.current?.forceReconnect();
+              }
+            }}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const quickRoleTooltipNode =
+    privateRole && myPublic?.alive ? (() => {
+      const r = ROLES[privateRole.role];
+      const winCond =
+        r.team === 'mafia'
+          ? 'تساوي عدد المافيا مع بقية الأحياء'
+          : r.team === 'citizens'
+          ? 'إقصاء كل المافيا والقاتل المتسلسل'
+          : r.id === 'jester'
+          ? 'إقصاؤك بالتصويت النهاري'
+          : r.id === 'serial_killer'
+          ? 'البقاء حياً وحدك حتى النهاية'
+          : 'تحقيق رهانك السري في الجولة';
+      return (
+        <div style={{ width: '100%' }}>
+          <button
+            type="button"
+            className="surface-card row-between"
+            style={{ width: '100%', padding: '10px 14px', textAlign: 'start' }}
+            onClick={() => setRoleTipOpen((v) => !v)}
+          >
+            <div className="row-center" style={{ gap: 8 }}>
+              <RoleCrest role={r.id} size={17} />
+              <span style={{ fontWeight: 600, fontSize: 14 }}>دورك: {r.name}</span>
+            </div>
+            <span className="text-muted" style={{ fontSize: 12 }}>
+              {roleTipOpen ? 'إخفاء التلميح' : 'تلميح سريع'}
+            </span>
+          </button>
+          {roleTipOpen && (
+            <div
+              className="surface-card elevated stack-xs"
+              style={{ marginTop: 6, padding: '10px 14px', fontSize: 13, gap: 4 }}
+            >
+              <span className="text-secondary">القدرة: {r.shortDesc}</span>
+              <span className="text-muted">شرط الفوز: {winCond}</span>
+            </div>
+          )}
+        </div>
+      );
+    })() : null;
 
   const hostManageModalNode =
     isHost && snapshot ? (
@@ -2268,6 +2426,33 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* 3 Quick Presets */}
+                <div className="stack-xs">
+                  <span className="section-label">تشكيلات جاهزة بضغطة</span>
+                  <div className="segment-row">
+                    {GAME_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="segment-btn"
+                        style={{ fontSize: 12, paddingInline: 4 }}
+                        onClick={() => {
+                          const hs = hostStateRef.current;
+                          const effectiveCount = Math.max(4, hs.peers.length);
+                          hs.settings = preset.apply({
+                            ...hs.settings,
+                            playerCount: effectiveCount,
+                          });
+                          setLobbyDisabledHint(`تم تطبيق تشكيلة «${preset.label}»`);
+                          broadcastState();
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -2823,13 +3008,61 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 className="stack-sm"
                 style={{ marginBlock: 'auto', alignItems: 'center', textAlign: 'center' }}
               >
-                <div className="role-crest-box" style={{ width: 64, height: 64 }}>
-                  <MoonIcon size={28} />
+                <div className="role-crest-box" style={{ width: 56, height: 56 }}>
+                  <MoonIcon size={24} />
                 </div>
                 <h2 className="heading-lg">أنت نائم الآن</h2>
-                <p className="text-secondary" style={{ margin: 0 }}>
-                  استمع لصوت الراوي وانتظر حتى يُنادى دورك أو يطلع الصباح
+                <p className="text-secondary" style={{ margin: 0, fontSize: 14 }}>
+                  انتظر حتى يُنادى دورك أو يطلع الصباح
                 </p>
+
+                {quickRoleTooltipNode}
+
+                {/* Night Citizen Decoy: Private guess so everyone taps their phone at night */}
+                <div className="surface-card stack-xs" style={{ width: '100%', textAlign: 'start', padding: 14 }}>
+                  <div className="row-between">
+                    <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--brass)' }}>
+                      تخمين سري (للتمويه)
+                    </span>
+                    <span className="text-muted" style={{ fontSize: 12 }}>
+                      {nightDecoyGuesses[snapshot.round] ? 'تم الحفظ' : 'خاص بك'}
+                    </span>
+                  </div>
+                  <span className="text-secondary" style={{ fontSize: 13 }}>
+                    من تشك أنه المافيا الآن؟ (لا يؤثر على اللعب — يحمي سرية حركة اليد)
+                  </span>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      marginTop: 4,
+                    }}
+                  >
+                    {alivePublic
+                      .filter((p) => p.id !== myPublic.id)
+                      .map((p) => {
+                        const picked = nightDecoyGuesses[snapshot.round] === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`btn ${picked ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ minHeight: 34, paddingInline: 12, fontSize: 13 }}
+                            onClick={() =>
+                              setNightDecoyGuesses((prev) => ({
+                                ...prev,
+                                [snapshot.round]: p.id,
+                              }))
+                            }
+                          >
+                            <bdi>{p.name}</bdi>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
                 {lastWillTriggerButton}
                 {isHost && (
                   <div className="row-center" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -3004,10 +3237,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           onExit={requestLeaveRoom}
         />
         <main className="screen" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}>
-          <div className="role-crest-box" style={{ width: 68, height: 68 }}>
-            <SunriseIcon size={32} />
+          <div className="dossier-masthead">
+            <SunriseIcon size={16} />
+            <span>تقرير الفجر • الليلة {String(snapshot.round).padStart(2, '0')}</span>
           </div>
-          <h1 className="heading-xl">نتائج الليلة</h1>
+          <h1 className="dossier-headline">
+            {hasKills ? 'سقط ضحية قبل الشروق' : 'أشرقت الشمس بسلام'}
+          </h1>
           {snapshot.activeChaosEvent && (
             <div className="surface-card brass-tint" style={{ width: '100%', padding: 14 }}>
               <div style={{ fontWeight: 600, fontSize: 15, color: 'var(--brass)' }}>
@@ -3171,6 +3407,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             ghostPanelNode
           ) : (
             <>
+              {quickRoleTooltipNode}
               <div className="stack-xs">
                 {snapshot.players.map((p) => {
                   const isMuted = snapshot.mutedPlayerIdToday === p.id && p.alive;
@@ -3665,7 +3902,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 style={{ width: '100%' }}
                 onClick={() => setTimelineOpen((v) => !v)}
               >
-                <span className="section-label">سجل أحداث الجولة الكامل</span>
+                <span className="section-label">ملف القضية — تسلسل الليالي والأيام</span>
                 <ChevronDownIcon
                   size={16}
                   className={timelineOpen ? 'rotated' : undefined}
@@ -3682,8 +3919,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                       borderTop: '1px solid var(--border-subtle)',
                     }}
                   >
-                    <span className="text-muted" style={{ color: 'var(--brass)', fontWeight: 600 }}>
-                      الجولة {h.round}
+                    <span className="text-muted tabular" style={{ color: 'var(--brass)', fontWeight: 600 }}>
+                      ملف الليلة / اليوم {String(h.round).padStart(2, '0')}
                     </span>
                     {h.events.map((ev, i) => (
                       <span key={i} className="text-secondary" style={{ fontSize: 13 }}>
@@ -3694,6 +3931,26 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 ))}
             </section>
           )}
+
+          {Object.keys(nightDecoyGuesses).length > 0 && (() => {
+            const mafiaIds = new Set(
+              snapshot.players
+                .filter((p) => p.revealedRole && isMafiaTeam(p.revealedRole))
+                .map((p) => p.id)
+            );
+            const entries = Object.entries(nightDecoyGuesses);
+            const hits = entries.filter(([, id]) => mafiaIds.has(id)).length;
+            return (
+              <section className="surface-card stack-xs">
+                <span className="section-label" style={{ color: 'var(--brass)' }}>
+                  تخميناتك السرية أثناء الليل
+                </span>
+                <span className="text-secondary" style={{ fontSize: 14 }}>
+                  أصبت المافيا في {hits} من {entries.length} ليالٍ
+                </span>
+              </section>
+            );
+          })()}
 
           <div className="screen-footer">
             <button
@@ -3719,7 +3976,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               }}
             >
               <ShareIcon size={18} />
-              <span>{shareRecapStatus ?? 'مشاركة نتيجة الجولة'}</span>
+              <span>{shareRecapStatus ?? 'مشاركة جريدة الفجر (واتساب / صورة)'}</span>
             </button>
             {isHost ? (
               <>
@@ -3743,6 +4000,20 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 بانتظار المضيف لبدء جولة جديدة…
               </span>
             )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-full"
+              style={{
+                minHeight: 38,
+                fontSize: 13,
+                color: 'var(--text-secondary)',
+                borderColor: 'var(--border-subtle)',
+              }}
+              onClick={() => void openExternalUrl(KOFI_URL)}
+            >
+              <CoffeeIcon size={15} />
+              <span>أعجبتك اللعبة؟ ادعم المطور</span>
+            </button>
           </div>
         </main>
         {leaveModalNode}

@@ -84,75 +84,73 @@ export function createDefaultSettings(): GameSettings {
 
 export const GAME_PRESETS: GamePreset[] = [
   {
-    id: 'quick',
-    label: 'جولة سريعة (~5 دقائق)',
-    summary: 'ليلة واحدة، نقاش 90 ثانية، وتصويت واحد حاسم',
-    apply: (current) =>
-      sanitizeSettings({
-        ...current,
-        playerCount: Math.min(8, Math.max(4, current.playerCount)),
-        mafiaCount: 1,
-        killsPerNight: 1,
-        discussionSeconds: 90,
-        quickMode: true,
-        specialRoles: {
-          ...createDefaultSettings().specialRoles,
-          doctor: true,
-          detective: true,
-        },
-      }),
-  },
-  {
     id: 'balanced',
-    label: 'جلسة متوازنة',
-    summary: '8 لاعبين، مافيا 2، طبيب ومحقق وحارس وصياد وعراب',
-    apply: (current) =>
-      sanitizeSettings({
+    label: 'كلاسيكي متوازن',
+    summary: 'مافيا + طبيب + محقق + مواطنون حسب عدد اللاعبين',
+    apply: (current) => {
+      const n = Math.max(4, Math.min(20, current.playerCount));
+      return sanitizeSettings({
         ...current,
-        playerCount: 8,
-        mafiaCount: 2,
+        playerCount: n,
+        mafiaCount: n <= 5 ? 1 : n <= 9 ? 2 : 3,
         killsPerNight: 1,
-        discussionSeconds: 180,
+        chaosMode: false,
         quickMode: false,
         specialRoles: {
           ...createDefaultSettings().specialRoles,
           doctor: true,
-          detective: true,
-          bodyguard: true,
-          hunter: true,
-          godfather: true,
+          detective: n >= 5,
         },
-      }),
+      });
+    },
   },
   {
     id: 'chaotic',
-    label: 'جلسة حماسية (وضع الفوضى)',
-    summary: '12 لاعباً، مافيا 3، قاتل متسلسل ومُخرِس وأحداث عشوائية',
-    apply: (current) =>
-      sanitizeSettings({
+    label: 'فوضى وضحك',
+    summary: 'تشمل المهرج + العفوين + أحداث عشوائية',
+    apply: (current) => {
+      const n = Math.max(4, Math.min(20, current.playerCount));
+      return sanitizeSettings({
         ...current,
-        playerCount: 12,
-        mafiaCount: 3,
+        playerCount: n,
+        mafiaCount: n <= 5 ? 1 : n <= 9 ? 2 : 3,
         killsPerNight: 1,
-        discussionSeconds: 240,
-        quickMode: false,
         chaosMode: true,
+        quickMode: false,
         specialRoles: {
+          ...createDefaultSettings().specialRoles,
+          doctor: true,
+          detective: n >= 6,
+          jester: true,
+          lovers: n >= 6,
+        },
+      });
+    },
+  },
+  {
+    id: 'quick',
+    label: 'تكتيك عميق',
+    summary: 'تشمل العراب + المُخرِس + المحقق + الحارس والصياد',
+    apply: (current) => {
+      const n = Math.max(4, Math.min(20, current.playerCount));
+      return sanitizeSettings({
+        ...current,
+        playerCount: n,
+        mafiaCount: n <= 5 ? 1 : n <= 9 ? 2 : 3,
+        killsPerNight: n >= 11 ? 2 : 1,
+        chaosMode: false,
+        quickMode: false,
+        specialRoles: {
+          ...createDefaultSettings().specialRoles,
           doctor: true,
           detective: true,
-          bodyguard: false,
-          hunter: true,
-          mayor: true,
-          lovers: true,
           godfather: true,
-          spy: true,
-          silencer: false,
-          muter: true,
-          jester: true,
-          gambler: false,
-          serial_killer: true,
+          muter: n >= 6,
+          bodyguard: n >= 7,
+          hunter: n >= 8,
         },
-      }),
+      });
+    },
   },
 ];
 
@@ -634,7 +632,7 @@ function applyLoverCascade(
       partner.eliminatedReason = 'lover_heartbreak';
       heartbrokenIds.push(partner.id);
       timelineEvents.push(
-        `خرج ${partner.name} (العفويين) مع شريكه ${dead.name}`
+        `خرج ${partner.name} (العفوين) مع شريكه ${dead.name}`
       );
     }
   }

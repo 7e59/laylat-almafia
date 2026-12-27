@@ -53,20 +53,14 @@ export const NightResultScreen: React.FC<NightResultScreenProps> = ({
         className="screen"
         style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}
       >
-        <div
-          className="role-crest-box"
-          style={{
-            width: 68,
-            height: 68,
-            borderRadius: 16,
-            borderColor: 'var(--brass-border)',
-            backgroundColor: 'var(--brass-soft)',
-          }}
-        >
-          <SunriseIcon size={32} />
+        <div className="dossier-masthead">
+          <SunriseIcon size={16} />
+          <span>تقرير الفجر • الليلة {String(outcome.round).padStart(2, '0')}</span>
         </div>
 
-        <h1 className="heading-xl">نتائج الليلة</h1>
+        <h1 className="dossier-headline">
+          {hasKills ? 'سقط ضحية قبل الشروق' : 'أشرقت الشمس بسلام'}
+        </h1>
 
         <div
           className={`surface-card ${hasKills ? 'accent-tint' : 'success-tint'}`}
@@ -105,7 +99,7 @@ export const NightResultScreen: React.FC<NightResultScreenProps> = ({
                     )}
                     {isHeartbreak && (
                       <span className="text-secondary">
-                        خرج مع شريكه بعد إقصائه (العفويين)
+                        خرج مع شريكه بعد إقصائه (العفوين)
                       </span>
                     )}
                   </div>

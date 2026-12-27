@@ -72,6 +72,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
     <div className="stack-md" style={{ alignItems: 'center', width: '100%' }}>
       <div className="peek-stage">
         <div className="peek-under">
+          <div className="peek-inner-frame" />
           <div
             className="role-crest-box"
             style={{
@@ -86,7 +87,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
 
           <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
 
-          <h2 className="heading-xl" style={{ fontSize: 24 }}>
+          <h2 className="heading-xl" style={{ fontSize: 28 }}>
             {role.name}
           </h2>
 
@@ -119,7 +120,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               style={{ width: '100%', padding: '8px 12px', marginTop: 2 }}
             >
               <div className="text-muted" style={{ color: 'var(--brass)', marginBottom: 2 }}>
-                شريكك (العفويين)
+                شريكك (العفوين)
               </div>
               <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
                 <bdi>{loverPartner.name}</bdi>
@@ -141,9 +142,10 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
           }}
         >
-          <div className="row-between" style={{ width: '100%', color: 'var(--brass)', opacity: 0.7 }}>
+          <div className="peek-inner-frame" />
+          <div className="row-between" style={{ width: '100%', color: 'var(--brass)', opacity: 0.78 }}>
             <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
-              {player.seatNumber}
+              مقعد {player.seatNumber}
             </span>
             <span className="text-muted" style={{ fontSize: 12 }}>
               بطاقة سرية
@@ -159,42 +161,44 @@ export const PeekCard: React.FC<PeekCardProps> = ({
             }}
           >
             <svg
-              width="128"
-              height="128"
-              viewBox="0 0 128 128"
+              width="92"
+              height="92"
+              viewBox="0 0 48 48"
               fill="none"
               aria-hidden="true"
+              style={{ color: 'var(--brass)' }}
             >
-              <rect
-                x="14"
-                y="14"
-                width="100"
-                height="100"
-                rx="16"
-                stroke="rgba(198, 159, 89, 0.28)"
-                strokeWidth="1.5"
-              />
-              <rect
-                x="26"
-                y="26"
-                width="76"
-                height="76"
-                rx="10"
-                stroke="rgba(198, 159, 89, 0.16)"
-                strokeWidth="1"
-                strokeDasharray="4 4"
+              <path
+                d="M15.5 22L18 11.5C18.5 9.8 20.5 9.2 22.2 10.2L24 11.3L25.8 10.2C27.5 9.2 29.5 9.8 30 11.5L32.5 22"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
               <path
-                d="M64 38L84 64L64 90L44 64L64 38Z"
-                stroke="rgba(198, 159, 89, 0.55)"
-                strokeWidth="1.5"
+                d="M16.1 19.6H31.9"
+                stroke="var(--accent)"
+                strokeWidth="2"
+                strokeLinecap="round"
               />
-              <circle
-                cx="64"
-                cy="64"
-                r="8"
-                stroke="rgba(200, 55, 55, 0.7)"
+              <path
+                d="M8.5 23.2C14.5 21.4 33.5 21.4 39.5 23.2"
+                stroke="currentColor"
                 strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M15 38L19.5 29.5L24 35.5L28.5 29.5L33 38"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M24 35.5V39"
+                stroke="var(--accent)"
+                strokeWidth="1.4"
+                strokeLinecap="round"
               />
             </svg>
             <div style={{ textAlign: 'center' }}>

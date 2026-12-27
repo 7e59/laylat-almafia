@@ -25,7 +25,7 @@ function drawRoundRect(
 }
 
 /**
- * Generates an offline Dark Mafia RTL PNG recap card via HTML5 Canvas.
+ * Generates an offline vertical Editorial Noir "جريدة الفجر" PNG recap card via HTML5 Canvas.
  */
 export async function generateRecapPngBlob(params: {
   winner: WinnerInfo;
@@ -38,7 +38,7 @@ export async function generateRecapPngBlob(params: {
   const width = 1080;
   const rows = Math.ceil(players.length / 2);
   const awardsHeight = awards.length > 0 ? 110 + awards.length * 76 : 0;
-  const height = Math.max(1220, 560 + rows * 92 + awardsHeight + 120);
+  const height = Math.max(1340, 620 + rows * 92 + awardsHeight + 130);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -46,99 +46,117 @@ export async function generateRecapPngBlob(params: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  const fontFamily = "'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif";
+  const uiFont = "'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif";
+  const editorialFont = "'Amiri', 'Traditional Arabic', Georgia, serif";
 
-  // Background
+  // Matte Editorial Noir cardstock background (no radial glow slop)
   ctx.fillStyle = '#0d0c0e';
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle top crimson radial glow
-  const glow = ctx.createRadialGradient(width / 2, 160, 20, width / 2, 160, 420);
-  glow.addColorStop(0, 'rgba(200, 55, 55, 0.22)');
-  glow.addColorStop(1, 'rgba(13, 12, 14, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, width, 560);
-
-  // Outer brass frame
-  drawRoundRect(ctx, 36, 36, width - 72, height - 72, 28);
-  ctx.strokeStyle = 'rgba(198, 159, 89, 0.28)';
+  // Double editorial newspaper border
+  ctx.strokeStyle = 'rgba(198, 159, 89, 0.34)';
   ctx.lineWidth = 2;
-  ctx.stroke();
+  ctx.strokeRect(36, 36, width - 72, height - 72);
+  ctx.strokeStyle = 'rgba(244, 240, 236, 0.1)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(46, 46, width - 92, height - 92);
 
-  // Brand header
+  // Newspaper Masthead
   ctx.direction = 'rtl';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#c69f59';
-  ctx.font = `600 34px ${fontFamily}`;
-  ctx.fillText(APP_CONFIG.name, width / 2, 114);
+  ctx.font = `700 44px ${editorialFont}`;
+  ctx.fillText('جريدة الفجر  •  طبعة خاصة', width / 2, 118);
 
-  // Winner Banner
-  drawRoundRect(ctx, 76, 150, width - 152, 210, 24);
-  ctx.fillStyle =
-    winner.type === 'mafia'
-      ? 'rgba(200, 55, 55, 0.16)'
-      : winner.type === 'citizens'
-      ? 'rgba(79, 154, 111, 0.16)'
-      : 'rgba(198, 159, 89, 0.16)';
+  // Double hairline masthead rule
+  ctx.strokeStyle = 'rgba(198, 159, 89, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(76, 144);
+  ctx.lineTo(width - 76, 144);
+  ctx.stroke();
+
+  ctx.fillStyle = '#b5ada6';
+  ctx.font = `500 22px ${uiFont}`;
+  ctx.fillText(
+    `${APP_CONFIG.name}   |   عدد الجولات: ${roundsPlayed}   |   عدد اللاعبين: ${players.length}`,
+    width / 2,
+    182
+  );
+
+  ctx.strokeStyle = 'rgba(244, 240, 236, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(76, 202);
+  ctx.lineTo(width - 76, 202);
+  ctx.stroke();
+
+  // Editorial Winner Headline Block
+  drawRoundRect(ctx, 76, 228, width - 152, 190, 14);
+  ctx.fillStyle = '#151317';
   ctx.fill();
   ctx.strokeStyle =
     winner.type === 'mafia'
-      ? 'rgba(200, 55, 55, 0.42)'
+      ? 'rgba(200, 55, 55, 0.52)'
       : winner.type === 'citizens'
-      ? 'rgba(79, 154, 111, 0.42)'
-      : 'rgba(198, 159, 89, 0.42)';
-  ctx.lineWidth = 2;
+      ? 'rgba(79, 154, 111, 0.52)'
+      : 'rgba(198, 159, 89, 0.52)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
+  // Accent top bar inside headline box
+  ctx.fillStyle =
+    winner.type === 'mafia'
+      ? '#c83737'
+      : winner.type === 'citizens'
+      ? '#4f9a6f'
+      : '#c69f59';
+  ctx.fillRect(width / 2 - 64, 248, 128, 4);
+
   ctx.fillStyle = '#f4f0ec';
-  ctx.font = `600 54px ${fontFamily}`;
-  ctx.fillText(winner.title, width / 2, 232);
+  ctx.font = `700 58px ${editorialFont}`;
+  ctx.fillText(winner.title, width / 2, 326);
 
   ctx.fillStyle = '#b5ada6';
-  ctx.font = `400 28px ${fontFamily}`;
-  ctx.fillText(winner.reason, width / 2, 286);
+  ctx.font = `400 26px ${uiFont}`;
+  ctx.fillText(winner.reason, width / 2, 382);
 
-  ctx.fillStyle = '#c69f59';
-  ctx.font = `500 24px ${fontFamily}`;
-  ctx.fillText(`عدد الجولات: ${roundsPlayed}  •  عدد اللاعبين: ${players.length}`, width / 2, 334);
-
-  // Players section title
-  let y = 424;
+  // Dossier Players Section
+  let y = 478;
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#f4f0ec';
-  ctx.font = `600 32px ${fontFamily}`;
-  ctx.fillText('الأدوار السرية', width - 76, y);
-  y += 28;
+  ctx.fillStyle = '#c69f59';
+  ctx.font = `600 30px ${uiFont}`;
+  ctx.fillText('كشف الأدوار النهائية', width - 76, y);
+  y += 24;
 
   const colW = (width - 152 - 24) / 2;
   players.forEach((p, idx) => {
     const col = idx % 2;
     const row = Math.floor(idx / 2);
-    // RTL: col 0 on right, col 1 on left
     const cardX = col === 0 ? width - 76 - colW : 76;
     const cardY = y + row * 92;
 
-    drawRoundRect(ctx, cardX, cardY, colW, 76, 16);
+    drawRoundRect(ctx, cardX, cardY, colW, 76, 12);
     ctx.fillStyle = '#151317';
     ctx.fill();
     ctx.strokeStyle = winner.winnerPlayerIds.includes(p.id)
       ? 'rgba(198, 159, 89, 0.45)'
-      : 'rgba(244, 240, 236, 0.08)';
-    ctx.lineWidth = 1.5;
+      : 'rgba(244, 240, 236, 0.1)';
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
     const role = ROLES[p.role];
     ctx.textAlign = 'right';
     ctx.fillStyle = p.alive ? '#f4f0ec' : '#7d7570';
-    ctx.font = `600 26px ${fontFamily}`;
-    ctx.fillText(p.name, cardX + colW - 22, cardY + 38);
+    ctx.font = `600 25px ${uiFont}`;
+    ctx.fillText(p.name, cardX + colW - 20, cardY + 36);
 
     ctx.fillStyle = '#7d7570';
-    ctx.font = `400 20px ${fontFamily}`;
+    ctx.font = `400 19px ${uiFont}`;
     ctx.fillText(
-      p.alive ? 'على قيد الحياة' : `أُقصي جولة ${p.eliminatedRound ?? 1}`,
-      cardX + colW - 22,
-      cardY + 64
+      p.alive ? 'ناجٍ حتى الفجر' : `أُقصي جولة ${p.eliminatedRound ?? 1}`,
+      cardX + colW - 20,
+      cardY + 62
     );
 
     ctx.textAlign = 'left';
@@ -148,48 +166,55 @@ export async function generateRecapPngBlob(params: {
         : role.team === 'citizens'
         ? '#4f9a6f'
         : '#c69f59';
-    ctx.font = `600 24px ${fontFamily}`;
-    ctx.fillText(role.name, cardX + 22, cardY + 46);
+    ctx.font = `600 23px ${uiFont}`;
+    ctx.fillText(role.name, cardX + 20, cardY + 46);
   });
 
-  y += rows * 92 + 36;
+  y += rows * 92 + 34;
 
   // Awards section
   if (awards.length > 0) {
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#f4f0ec';
-    ctx.font = `600 32px ${fontFamily}`;
+    ctx.fillStyle = '#c69f59';
+    ctx.font = `600 30px ${uiFont}`;
     ctx.fillText('ألقاب الجولة', width - 76, y);
-    y += 24;
+    y += 22;
 
     awards.forEach((aw) => {
-      drawRoundRect(ctx, 76, y, width - 152, 64, 14);
-      ctx.fillStyle = 'rgba(198, 159, 89, 0.1)';
+      drawRoundRect(ctx, 76, y, width - 152, 64, 12);
+      ctx.fillStyle = 'rgba(198, 159, 89, 0.08)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(198, 159, 89, 0.28)';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.25;
       ctx.stroke();
 
       ctx.textAlign = 'right';
       ctx.fillStyle = '#c69f59';
-      ctx.font = `600 26px ${fontFamily}`;
+      ctx.font = `600 25px ${uiFont}`;
       ctx.fillText(aw.title, width - 102, y + 40);
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#f4f0ec';
-      ctx.font = `600 26px ${fontFamily}`;
+      ctx.font = `600 25px ${uiFont}`;
       ctx.fillText(aw.playerName, 102, y + 40);
 
       y += 76;
     });
   }
 
-  // Footer
+  // Newspaper Footer with link
+  ctx.strokeStyle = 'rgba(244, 240, 236, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(76, height - 104);
+  ctx.lineTo(width - 76, height - 104);
+  ctx.stroke();
+
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#7d7570';
-  ctx.font = `400 22px ${fontFamily}`;
+  ctx.fillStyle = '#b5ada6';
+  ctx.font = `500 22px ${uiFont}`;
   ctx.fillText(
-    `${APP_CONFIG.name} • نسخة مفتوحة المصدر ومجانية بالكامل`,
+    `${APP_CONFIG.name}  •  7e59.github.io/laylat-almafia`,
     width / 2,
     height - 64
   );
@@ -208,7 +233,7 @@ export async function shareOrDownloadRecapCard(params: {
   const blob = await generateRecapPngBlob(params);
   if (!blob) return 'failed';
 
-  const file = new File([blob], 'laylat-almafia-recap.png', {
+  const file = new File([blob], 'laylat-almafia-dawn-paper.png', {
     type: 'image/png',
   });
 
@@ -220,8 +245,8 @@ export async function shareOrDownloadRecapCard(params: {
       navigator.canShare({ files: [file] })
     ) {
       await navigator.share({
-        title: `${APP_CONFIG.name} — ${params.winner.title}`,
-        text: `${params.winner.title}: ${params.winner.reason}`,
+        title: `جريدة الفجر — ${params.winner.title}`,
+        text: `${APP_CONFIG.name}: ${params.winner.title} — ${params.winner.reason}`,
         files: [file],
       });
       return 'shared';
@@ -234,7 +259,7 @@ export async function shareOrDownloadRecapCard(params: {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'laylat-almafia-recap.png';
+    a.download = 'laylat-almafia-dawn-paper.png';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

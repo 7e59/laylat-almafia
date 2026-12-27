@@ -44,6 +44,10 @@
   --dur-fast: 150ms;
   --dur-base: 220ms;
 
+  /* Editorial & UI typography */
+  --font-ui: 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-editorial: 'Amiri', 'Traditional Arabic', Georgia, serif;
+
   /* Safe areas for mobile / Android WebView */
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -173,8 +177,9 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* App Shell */
+/* App Shell with subtle non-blocking 2.5% cardstock grain */
 .app-shell {
+  position: relative;
   width: 100%;
   max-width: 480px;
   min-height: 100dvh;
@@ -185,6 +190,16 @@ input:focus-visible {
   overflow-x: clip;
   padding-bottom: var(--safe-bottom);
   background-color: var(--bg-base);
+}
+
+.app-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 90;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 .screen {
@@ -295,17 +310,46 @@ input:focus-visible {
 /* Typography */
 .heading-xl {
   margin: 0;
-  font-size: 28px;
-  font-weight: 600;
+  font-family: var(--font-editorial);
+  font-size: 30px;
+  font-weight: 700;
   line-height: 1.35;
+  letter-spacing: 0;
   color: var(--text-primary);
 }
 
 .heading-lg {
   margin: 0;
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.38;
+  letter-spacing: 0;
+  color: var(--text-primary);
+}
+
+/* Editorial Noir Dawn Dossier Masthead */
+.dossier-masthead {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-block: 8px;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--brass);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dossier-headline {
+  margin: 0;
+  font-family: var(--font-editorial);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.38;
+  letter-spacing: 0;
   color: var(--text-primary);
 }
 
@@ -443,27 +487,12 @@ input:focus-visible {
   pointer-events: none;
 }
 
-/* Home subtle dark red glow behind emblem */
+/* Home emblem container (matte, zero radial glow slop) */
 .home-emblem-wrap {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.home-emblem-wrap::before {
-  content: '';
-  position: absolute;
-  width: 184px;
-  height: 184px;
-  border-radius: 999px;
-  background: radial-gradient(
-    circle,
-    rgba(200, 55, 55, 0.22) 0%,
-    rgba(200, 55, 55, 0.06) 48%,
-    transparent 74%
-  );
-  pointer-events: none;
 }
 
 /* Number Pills & Segmented Controls */
@@ -886,7 +915,7 @@ input:focus-visible {
 .peek-cover {
   position: absolute;
   inset: 0;
-  background-color: #121015;
+  background-color: var(--bg-surface);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -895,6 +924,15 @@ input:focus-visible {
   cursor: grab;
   will-change: transform;
   border-bottom: 1px solid var(--brass-border);
+}
+
+.peek-inner-frame {
+  position: absolute;
+  inset: 8px;
+  border-radius: 13px;
+  border: 1px solid var(--brass-border);
+  opacity: 0.55;
+  pointer-events: none;
 }
 
 .peek-cover:active {
@@ -1203,5 +1241,16 @@ input:focus-visible {
   .tv-qr-img {
     width: min(100%, 42dvh, 160px);
     height: min(100%, 42dvh, 160px);
+  }
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

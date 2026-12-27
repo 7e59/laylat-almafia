@@ -184,7 +184,7 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(res2.outcome.eliminatedPlayerId).toBeNull();
   });
 
-  it('العاشقان يشغلان مقعدين ويرتبطان ببعضهما ويخرجان معاً', () => {
+  it('العفوين يشغلان مقعدين ويرتبطان ببعضهما ويخرجان معاً', () => {
     const settings = sanitizeSettings({
       ...createDefaultSettings(),
       playerCount: 6,

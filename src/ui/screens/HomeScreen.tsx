@@ -8,11 +8,12 @@ import {
   setSoundMuted,
 } from '../../audio/soundEngine';
 import { APP_CONFIG } from '../../config/app';
+import { GITHUB_ISSUES_URL, KOFI_URL, openExternalUrl } from '../../utils/externalLinks';
 import { ALL_ROLE_ORDER, ROLES } from '../../engine/roles';
 import type { RoleId } from '../../engine/types';
 import type { AppTheme, GroupStatsMap } from '../../storage/persistence';
 import { computeCumulativeTitles } from '../../storage/persistence';
-import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
+import { BookIcon, CloseIcon, CoffeeIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
 import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
 import { HowToPlayModal } from '../components/HowToPlayModal';
 import { IosInstallHint } from '../components/IosInstallHint';
@@ -456,21 +457,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </button>
           </div>
 
-          <a
-            href="https://github.com/7e59/laylat-almafia/issues/new/choose"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
             className="rule-row"
-            style={{ textDecoration: 'none', color: 'inherit' }}
+            style={{
+              width: '100%',
+              backgroundColor: 'var(--brass-soft)',
+              borderColor: 'var(--brass-border)',
+            }}
+            onClick={() => void openExternalUrl(KOFI_URL)}
           >
-            <div className="stack-xs" style={{ gap: 2 }}>
+            <div className="stack-xs" style={{ gap: 2, textAlign: 'start' }}>
+              <span className="row-center" style={{ fontWeight: 600, color: 'var(--text-primary)', gap: 6 }}>
+                <CoffeeIcon size={16} />
+                <span>ادعم المطور</span>
+              </span>
+              <span className="text-muted">
+                اللعبة مجانية بالكامل وبدون إعلانات — دعمك يساعد على استمرار تطويرها
+              </span>
+            </div>
+            <span
+              className="team-tag neutral"
+              style={{ flexShrink: 0, fontSize: 12 }}
+            >
+              Ko-fi
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="rule-row"
+            style={{ width: '100%' }}
+            onClick={() => void openExternalUrl(GITHUB_ISSUES_URL)}
+          >
+            <div className="stack-xs" style={{ gap: 2, textAlign: 'start' }}>
               <span style={{ fontWeight: 500 }}>الإبلاغ عن مشكلة أو اقتراح</span>
               <span className="text-muted">افتح صفحة GitHub Issues لإرسال ملاحظتك</span>
             </div>
             <span className="text-muted" style={{ fontSize: 13 }}>
               فتح
             </span>
-          </a>
+          </button>
 
           <div className="row-between text-muted" style={{ paddingTop: 4 }}>
             <span>الإصدار</span>

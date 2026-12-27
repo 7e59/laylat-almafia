@@ -231,6 +231,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     detail: string;
     isAlert?: boolean;
   } | null>(null);
+  const [roleTipOpen, setRoleTipOpen] = useState(false);
 
   // Strict per-player state reset so multi-target selections never leak to single-target roles (e.g. Muter)
   useEffect(() => {
@@ -239,6 +240,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     setSingleTarget(null);
     setSpyMode(null);
     setRevealedInfo(null);
+    setRoleTipOpen(false);
   }, [currentAliveIndex, round]);
 
   /* Moderator & Voice Auto Mode Renderer */
@@ -642,20 +644,51 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
           </div>
         ) : (
           <>
-            <div className="surface-card row-between">
-              <div className="row-center">
-                <div className="role-crest-box" style={{ width: 44, height: 44 }}>
-                  <RoleCrest role={currentPlayer.role} size={22} />
+            <button
+              type="button"
+              className="surface-card stack-xs"
+              style={{ width: '100%', textAlign: 'start' }}
+              onClick={() => setRoleTipOpen((v) => !v)}
+            >
+              <div className="row-between" style={{ width: '100%' }}>
+                <div className="row-center">
+                  <div className="role-crest-box" style={{ width: 44, height: 44 }}>
+                    <RoleCrest role={currentPlayer.role} size={22} />
+                  </div>
+                  <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 600 }}>{role.name}</span>
+                    <span className="text-muted">
+                      <bdi>{currentPlayer.name}</bdi> • اضغط لتلميح الدور
+                    </span>
+                  </div>
                 </div>
-                <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 600 }}>{role.name}</span>
-                  <span className="text-muted">
-                    <bdi>{currentPlayer.name}</bdi>
-                  </span>
-                </div>
+                <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
               </div>
-              <span className={`team-tag ${role.team}`}>{role.teamLabel}</span>
-            </div>
+              {roleTipOpen && (
+                <div
+                  style={{
+                    paddingTop: 8,
+                    borderTop: '1px solid var(--border-subtle)',
+                    fontSize: 13,
+                    lineHeight: 1.5,
+                  }}
+                >
+                  <div className="text-secondary">القدرة: {role.shortDesc}</div>
+                  <div className="text-muted">
+                    شرط الفوز:{' '}
+                    {role.team === 'mafia'
+                      ? 'تساوي عدد المافيا مع بقية الأحياء'
+                      : role.team === 'citizens'
+                      ? 'إقصاء جميع أفراد المافيا والقاتل المتسلسل'
+                      : role.id === 'jester'
+                      ? 'إقصاؤك بالتصويت النهاري'
+                      : role.id === 'serial_killer'
+                      ? 'البقاء حياً حتى النهاية وحدك'
+                      : 'تحقيق رهانك السري في الجولة'}
+                  </div>
+                </div>
+              )}
+            </button>
 
             {isPassiveNightRole && (
               <div

@@ -37,12 +37,27 @@ export function createHostRoom(callbacks: {
   onClientHeartbeat?: (peerId: string) => void;
   onConnectionStateChange?: (connected: boolean) => void;
   onError: (message: string) => void;
-}): HostRoomController {
-  const roomCode = generateRoomCode();
+}, existingRoomCode?: string): HostRoomController {
+  const roomCode = existingRoomCode ? existingRoomCode.replace(/\D/g, '') : generateRoomCode();
   const baseTopic = `${TOPIC_PREFIX}/${roomCode}`;
   const c2hTopic = `${baseTopic}/c2h`;
   const broadcastTopic = `${baseTopic}/broadcast`;
   let openedOnce = false;
+  let hostPingTimer: number | null = null;
+
+  const startHostPing = () => {
+    if (hostPingTimer !== null) return;
+    hostPingTimer = window.setInterval(() => {
+      client.publish(broadcastTopic, JSON.stringify({ type: 'host_ping' }));
+    }, 10000);
+  };
+
+  const stopHostPing = () => {
+    if (hostPingTimer !== null) {
+      window.clearInterval(hostPingTimer);
+      hostPingTimer = null;
+    }
+  };
 
   const client = new MqttWsClient({
     urls: MQTT_BROKERS,
@@ -50,6 +65,7 @@ export function createHostRoom(callbacks: {
     onConnect: () => {
       client.subscribe(c2hTopic);
       client.publish(broadcastTopic, JSON.stringify({ type: 'host_ready' }));
+      startHostPing();
       callbacks.onConnectionStateChange?.(true);
       if (!openedOnce) {
         openedOnce = true;
@@ -99,6 +115,7 @@ export function createHostRoom(callbacks: {
       client.publish(broadcastTopic, JSON.stringify(msg));
     },
     destroy: () => {
+      stopHostPing();
       try {
         client.publish(broadcastTopic, JSON.stringify({ type: 'room_closed' }));
       } catch {
@@ -122,6 +139,8 @@ export function joinHostRoom(
     onConnected: () => void;
     onMessage: (msg: HostToClientMsg) => void;
     onDisconnect: () => void;
+    onHostActivity?: () => void;
+    onHostGone?: () => void;
     onConnectionStateChange?: (connected: boolean) => void;
     onError: (message: string) => void;
   },
@@ -217,10 +236,17 @@ export function joinHostRoom(
         const parsed = JSON.parse(payload) as
           | HostToClientMsg
           | { type: 'room_closed' }
-          | { type: 'host_ready' };
+          | { type: 'host_ready' }
+          | { type: 'host_ping' };
         if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) return;
 
+        if (parsed.type === 'host_ping') {
+          callbacks.onHostActivity?.();
+          return;
+        }
+
         if (parsed.type === 'host_ready') {
+          callbacks.onHostActivity?.();
           if (!joined && !destroyed) {
             sendJoinPacket();
           }
@@ -229,13 +255,12 @@ export function joinHostRoom(
 
         if (parsed.type === 'room_closed') {
           if (joined) {
-            clearAllTimers();
-            stopHeartbeat();
-            client.destroy();
-            callbacks.onDisconnect();
+            callbacks.onHostGone?.();
           }
           return;
         }
+
+        callbacks.onHostActivity?.();
 
         if (parsed.type === 'joined' || parsed.type === 'error') {
           clearAllTimers();

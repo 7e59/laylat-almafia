@@ -6,10 +6,11 @@ import { ROLES } from '../../engine/roles';
 import type { Player, RoundLog, WinnerInfo } from '../../engine/types';
 import type { GroupStatsMap } from '../../storage/persistence';
 import { computeCumulativeTitles } from '../../storage/persistence';
+import { KOFI_URL, openExternalUrl } from '../../utils/externalLinks';
 import { shareOrDownloadRecapCard } from '../../utils/recapCard';
 import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
 import { TopBar } from '../components/TopBar';
-import { ChevronDownIcon, RoleCrest, ShareIcon, SkullIcon, TrophyIcon } from '../icons/Icons';
+import { ChevronDownIcon, CoffeeIcon, RoleCrest, ShareIcon, SkullIcon, TrophyIcon } from '../icons/Icons';
 
 interface GameOverScreenProps {
   winner: WinnerInfo;
@@ -221,7 +222,7 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
               style={{ width: '100%' }}
               onClick={() => setTimelineOpen((o) => !o)}
             >
-              <span className="section-label">سجل أحداث الجولة الكامل</span>
+              <span className="section-label">ملف القضية — تسلسل الليالي والأيام</span>
               <ChevronDownIcon
                 size={18}
                 className={timelineOpen ? 'rotated' : undefined}
@@ -242,7 +243,7 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
                       className="text-muted tabular"
                       style={{ color: 'var(--brass)', fontWeight: 600 }}
                     >
-                      الجولة {log.round}
+                      ملف الليلة / اليوم {String(log.round).padStart(2, '0')}
                     </span>
                     {log.events.map((ev, idx) => (
                       <span
@@ -295,7 +296,7 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
             onClick={handleShareCard}
           >
             <ShareIcon size={18} />
-            <span>{shareStatus ?? 'مشاركة نتيجة الجولة'}</span>
+            <span>{shareStatus ?? 'مشاركة جريدة الفجر (واتساب / صورة)'}</span>
           </button>
           <button
             type="button"
@@ -322,6 +323,20 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
               تعديل الإعدادات
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-full"
+            style={{
+              minHeight: 38,
+              fontSize: 13,
+              color: 'var(--text-secondary)',
+              borderColor: 'var(--border-subtle)',
+            }}
+            onClick={() => void openExternalUrl(KOFI_URL)}
+          >
+            <CoffeeIcon size={15} />
+            <span>أعجبتك اللعبة؟ ادعم المطور</span>
+          </button>
         </div>
       </main>
 
