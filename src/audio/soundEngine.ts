@@ -245,6 +245,27 @@ export function startNightAmbience(): void {
   }
 }
 
+export function duckNightAmbience(ducked: boolean): void {
+  if (!ambientNodes) return;
+  try {
+    const ctx = getContext();
+    if (!ctx) return;
+    const target = ducked ? 0.0045 : 0.018;
+    const rampSec = ducked ? 0.22 : 0.45;
+    ambientNodes.gain.gain.cancelScheduledValues(ctx.currentTime);
+    ambientNodes.gain.gain.setValueAtTime(
+      Math.max(0.0001, ambientNodes.gain.gain.value),
+      ctx.currentTime
+    );
+    ambientNodes.gain.gain.exponentialRampToValueAtTime(
+      target,
+      ctx.currentTime + rampSec
+    );
+  } catch {
+    // ignore
+  }
+}
+
 export function stopNightAmbience(): void {
   if (!ambientNodes) return;
   const { osc1, osc2, noise, gain } = ambientNodes;

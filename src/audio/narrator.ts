@@ -1,34 +1,17 @@
-import { APP_CONFIG } from '../config/app';
 import type { NarratorStyle } from '../engine/types';
-import { isSoundMuted } from './soundEngine';
+import { narratorAudioEngine } from './NarratorAudioEngine';
+import { NARRATOR_MANIFEST, type NarratorClipId } from './narratorManifest';
 
-export type NarratorClipId =
-  | 'night_start'
-  | 'mafia_wake'
-  | 'mafia_sleep'
-  | 'silencer_wake'
-  | 'silencer_sleep'
-  | 'muter_wake'
-  | 'muter_sleep'
-  | 'spy_wake'
-  | 'spy_sleep'
-  | 'serial_killer_wake'
-  | 'serial_killer_sleep'
-  | 'doctor_wake'
-  | 'doctor_sleep'
-  | 'bodyguard_wake'
-  | 'bodyguard_sleep'
-  | 'detective_wake'
-  | 'detective_sleep'
-  | 'gambler_wake'
-  | 'gambler_sleep'
-  | 'morning_wake'
-  | 'morning_muted';
+export { narratorAudioEngine, NARRATOR_MANIFEST };
+export type { NarratorClipId };
 
 export const NARRATOR_CAPTIONS: Record<NarratorClipId, string> = {
   night_start: 'حلّ الليل… أغمضوا أعينكم جميعاً',
+  city_sleep: 'تغرق المدينة في صمت عميق… والظلال تتحرك',
   mafia_wake: 'يا مافيا… افتحوا أعينكم واختاروا ضحيتكم',
   mafia_sleep: 'المافيا… أغمضوا أعينكم',
+  godfather_wake: 'العراب… افتح عينيك وحدّد قرارك',
+  godfather_sleep: 'العراب… أغمض عينيك',
   silencer_wake: 'المُعطّل… افتح عينيك واختر هدفك',
   silencer_sleep: 'المُعطّل… أغمض عينيك',
   muter_wake: 'المُخرِس… افتح عينيك، من ستمنعه من الكلام؟',
@@ -45,14 +28,22 @@ export const NARRATOR_CAPTIONS: Record<NarratorClipId, string> = {
   detective_sleep: 'المحقق… أغمض عينيك',
   gambler_wake: 'المراهن… افتح عينيك واختر رهانك',
   gambler_sleep: 'المراهن… أغمض عينيك',
-  morning_wake: 'طلع الصباح… افتحوا أعينكم جميعاً',
+  lovers_wake: 'العفوين… افتحوا أعينكم للحظة، مصيركما مرتبط',
+  lovers_sleep: 'العفوين… أغمضوا أعينكم',
+  morning_wake: 'بزغ الفجر… افتحوا أعينكم جميعاً',
   morning_muted: 'تنبيه… هناك لاعب مُخرَس هذا النهار، لا يتكلم',
+  discussion_start: 'يبدأ النقاش الآن… ابحثوا عن التناقض',
+  voting_start: 'حان وقت التصويت… اختاروا المشبوه',
+  game_over: 'انتهت الليلة… وانكشفت كل الأقنعة',
 };
 
 const WITTY_CAPTIONS: Record<NarratorClipId, string> = {
   night_start: 'وقت النوم يا أبطال… غمّضوا عيونكم وبلا تسلل',
+  city_sleep: 'المدينة كلها نائمة… أو تتظاهر بالنوم',
   mafia_wake: 'يا مافيا، اصحوا واختاروا من سيغادر الجلسة الليلة',
   mafia_sleep: 'يكفي شرّاً… المافيا عودوا للنوم',
+  godfather_wake: 'العراب… الكلمة الأخيرة لك الليلة',
+  godfather_sleep: 'العراب… عد إلى الظل',
   silencer_wake: 'المُعطّل، من ستفسد خطته الليلة؟',
   silencer_sleep: 'أحسنت يا مُعطّل، أغمض عينيك',
   muter_wake: 'المُخرِس، اختر أكثر شخص تحب أن يسكت صباحاً',
@@ -69,14 +60,22 @@ const WITTY_CAPTIONS: Record<NarratorClipId, string> = {
   detective_sleep: 'احتفظ بالسر وأغمض عينيك',
   gambler_wake: 'المراهن، على من تراهن أن يطرده الجميع بالتصويت؟',
   gambler_sleep: 'تم الرهان… أغمض عينيك',
+  lovers_wake: 'العفوين… نظرة سريعة، مصيركم واحد',
+  lovers_sleep: 'العفوين… أغمضوا أعينكم',
   morning_wake: 'صباح الخير… افتحوا أعينكم ولنرَ من نجا هذه المرة',
   morning_muted: 'مفاجأة الصباح… هناك لاعب ممنوع من الكلام طوال النهار',
+  discussion_start: 'تبدأ الاتهامات الآن… من الكاذب بينكم؟',
+  voting_start: 'وقت الحسم… صوّتوا بحذر',
+  game_over: 'انتهى العرض… حان وقت كشف الأوراق',
 };
 
 const GULF_CAPTIONS: Record<NarratorClipId, string> = {
   night_start: 'الكل يغمّض عينه الحين… بدا الليل ولا أحد يطالع',
+  city_sleep: 'هدت الدنيا الحين… والكل نايم',
   mafia_wake: 'يا مافيا… افتحوا عيونكم بهدوء واختاروا الضحية',
   mafia_sleep: 'خلاص يا مافيا… غمّضوا عيونكم الحين',
+  godfather_wake: 'العراب… افتح عينك وقرر الحين',
+  godfather_sleep: 'خلاص يا عراب… غمّض عينك',
   silencer_wake: 'المُعطّل… افتح عينك واختر اللي بتوقف قدرته الليلة',
   silencer_sleep: 'زين يا مُعطّل… غمّض عينك',
   muter_wake: 'المُخرِس… افتح عينك، من تبيه يسكت طول النهار؟',
@@ -93,8 +92,13 @@ const GULF_CAPTIONS: Record<NarratorClipId, string> = {
   detective_sleep: 'خلاص يا محقق… غمّض عينك',
   gambler_wake: 'المراهن… افتح عينك واختار اللي تراهن عليه',
   gambler_sleep: 'تم… غمّض عينك الحين',
+  lovers_wake: 'العفوين… افتحوا عيونكم شوي، مصيركم واحد',
+  lovers_sleep: 'خلاص… غمّضوا عيونكم',
   morning_wake: 'أصبحنا… الكل يفتح عينه الحين وخلّونا نشوف شو صار',
   morning_muted: 'انتبهوا… في لاعب مُخرَس اليوم وما يقدر يتكلم أبد',
+  discussion_start: 'يلا النقاش بدا… من تشكّون فيه؟',
+  voting_start: 'وقت التصويت الحين… اختاروا زين',
+  game_over: 'خلصت الجولة… وانكشفت كل الأدوار',
 };
 
 export function getNarratorCaption(
@@ -106,106 +110,14 @@ export function getNarratorCaption(
   return NARRATOR_CAPTIONS[clipId];
 }
 
-let sharedAudio: HTMLAudioElement | null = null;
-let currentCleanup: (() => void) | null = null;
-let unlocked = false;
-
-function getSharedAudio(): HTMLAudioElement | null {
-  if (typeof window === 'undefined') return null;
-  if (!sharedAudio) {
-    sharedAudio = new Audio();
-    sharedAudio.preload = 'auto';
-    sharedAudio.setAttribute('playsinline', 'true');
-  }
-  return sharedAudio;
-}
-
-function getClipUrl(clipId: NarratorClipId): string {
-  const rel = `audio/gulf/${clipId}.mp3?v=${APP_CONFIG.version}`;
-  try {
-    return new URL(rel, window.location.href).href;
-  } catch {
-    return `./${rel}`;
-  }
-}
-
 export function unlockNarratorAudio(): void {
-  if (unlocked) return;
-  const audio = getSharedAudio();
-  if (!audio) return;
-  try {
-    audio.muted = true;
-    audio.src = getClipUrl('night_start');
-    const p = audio.play();
-    if (p && typeof p.then === 'function') {
-      p.then(() => {
-        audio.pause();
-        audio.currentTime = 0;
-        audio.muted = false;
-        unlocked = true;
-      }).catch(() => {
-        audio.muted = false;
-      });
-    } else {
-      audio.pause();
-      audio.muted = false;
-      unlocked = true;
-    }
-  } catch {
-    audio.muted = false;
-  }
+  narratorAudioEngine.unlock();
 }
 
 export function stopNarrator(): void {
-  if (currentCleanup) {
-    currentCleanup();
-    currentCleanup = null;
-  }
-  if (sharedAudio) {
-    sharedAudio.pause();
-    sharedAudio.currentTime = 0;
-  }
+  narratorAudioEngine.stop();
 }
 
 export function playNarratorClip(clipId: NarratorClipId): Promise<void> {
-  stopNarrator();
-  if (isSoundMuted()) {
-    return Promise.resolve();
-  }
-
-  const audio = getSharedAudio();
-  if (!audio) return Promise.resolve();
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      audio.removeEventListener('ended', onEnded);
-      audio.removeEventListener('error', onError);
-      if (currentCleanup === finish) {
-        currentCleanup = null;
-      }
-      resolve();
-    };
-
-    const onEnded = () => finish();
-    const onError = () => finish();
-
-    currentCleanup = finish;
-    audio.addEventListener('ended', onEnded);
-    audio.addEventListener('error', onError);
-
-    audio.muted = false;
-    audio.volume = 1;
-    audio.src = getClipUrl(clipId);
-    audio.load();
-
-    const playPromise = audio.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        onError();
-      });
-    }
-  });
+  return narratorAudioEngine.play(clipId);
 }
