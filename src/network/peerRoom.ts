@@ -20,6 +20,7 @@ interface ClientEnvelope {
   from: string;
   msg?: ClientToHostMsg;
   leave?: true;
+  heartbeat?: true;
 }
 
 export interface HostRoomController {
@@ -33,6 +34,8 @@ export function createHostRoom(callbacks: {
   onOpen: (roomCode: string) => void;
   onClientMessage: (peerId: string, msg: ClientToHostMsg) => void;
   onClientDisconnect: (peerId: string) => void;
+  onClientHeartbeat?: (peerId: string) => void;
+  onConnectionStateChange?: (connected: boolean) => void;
   onError: (message: string) => void;
 }): HostRoomController {
   const roomCode = generateRoomCode();
@@ -47,10 +50,14 @@ export function createHostRoom(callbacks: {
     onConnect: () => {
       client.subscribe(c2hTopic);
       client.publish(broadcastTopic, JSON.stringify({ type: 'host_ready' }));
+      callbacks.onConnectionStateChange?.(true);
       if (!openedOnce) {
         openedOnce = true;
         callbacks.onOpen(roomCode);
       }
+    },
+    onDisconnect: () => {
+      callbacks.onConnectionStateChange?.(false);
     },
     onResume: () => {
       client.subscribe(c2hTopic);
@@ -64,7 +71,12 @@ export function createHostRoom(callbacks: {
           callbacks.onClientDisconnect(env.from);
           return;
         }
+        if (env.heartbeat) {
+          callbacks.onClientHeartbeat?.(env.from);
+          return;
+        }
         if (env.msg && typeof env.msg === 'object' && 'type' in env.msg) {
+          callbacks.onClientHeartbeat?.(env.from);
           callbacks.onClientMessage(env.from, env.msg);
         }
       } catch {
@@ -99,6 +111,7 @@ export function createHostRoom(callbacks: {
 
 export interface ClientRoomController {
   send: (msg: ClientToHostMsg) => void;
+  forceReconnect: () => void;
   destroy: () => void;
 }
 
@@ -109,6 +122,7 @@ export function joinHostRoom(
     onConnected: () => void;
     onMessage: (msg: HostToClientMsg) => void;
     onDisconnect: () => void;
+    onConnectionStateChange?: (connected: boolean) => void;
     onError: (message: string) => void;
   },
   reconnectPlayerId?: string
@@ -123,6 +137,7 @@ export function joinHostRoom(
   let joined = false;
   let destroyed = false;
   const timers: number[] = [];
+  let heartbeatInterval: number | null = null;
 
   const clearAllTimers = () => {
     while (timers.length > 0) {
@@ -131,8 +146,25 @@ export function joinHostRoom(
     }
   };
 
+  const startHeartbeat = () => {
+    if (heartbeatInterval !== null) return;
+    heartbeatInterval = window.setInterval(() => {
+      if (!destroyed && joined) {
+        const env: ClientEnvelope = { from: myPeerId, heartbeat: true };
+        client.publish(c2hTopic, JSON.stringify(env));
+      }
+    }, 12000);
+  };
+
+  const stopHeartbeat = () => {
+    if (heartbeatInterval !== null) {
+      window.clearInterval(heartbeatInterval);
+      heartbeatInterval = null;
+    }
+  };
+
   const sendJoinPacket = () => {
-    if (destroyed || joined) return;
+    if (destroyed) return;
     const env: ClientEnvelope = {
       from: myPeerId,
       msg: {
@@ -150,9 +182,12 @@ export function joinHostRoom(
     onConnect: () => {
       client.subscribe(broadcastTopic);
       client.subscribe(myDirectTopic);
+      callbacks.onConnectionStateChange?.(true);
 
-      if (!joined) {
-        // Wait 250ms for SUBACK, then retry join every 2s up to 18s (covers host briefly switching to WhatsApp to share link)
+      if (joined) {
+        // Re-sync after a transient disconnect so we get latest state & private/ghost data
+        timers.push(window.setTimeout(sendJoinPacket, 250));
+      } else {
         for (const delay of [250, 2000, 4000, 6000, 8500, 11000, 14000]) {
           timers.push(window.setTimeout(sendJoinPacket, delay));
         }
@@ -166,6 +201,15 @@ export function joinHostRoom(
             }
           }, 18000)
         );
+      }
+    },
+    onDisconnect: () => {
+      callbacks.onConnectionStateChange?.(false);
+    },
+    onResume: () => {
+      if (joined && !destroyed) {
+        const env: ClientEnvelope = { from: myPeerId, heartbeat: true };
+        client.publish(c2hTopic, JSON.stringify(env));
       }
     },
     onMessage: (_topic, payload) => {
@@ -186,6 +230,7 @@ export function joinHostRoom(
         if (parsed.type === 'room_closed') {
           if (joined) {
             clearAllTimers();
+            stopHeartbeat();
             client.destroy();
             callbacks.onDisconnect();
           }
@@ -196,6 +241,7 @@ export function joinHostRoom(
           clearAllTimers();
           if (parsed.type === 'joined' && !joined) {
             joined = true;
+            startHeartbeat();
             callbacks.onConnected();
           }
           if (parsed.type === 'error' && !joined) {
@@ -221,9 +267,13 @@ export function joinHostRoom(
       const env: ClientEnvelope = { from: myPeerId, msg };
       client.publish(c2hTopic, JSON.stringify(env));
     },
+    forceReconnect: () => {
+      client.forceReconnect();
+    },
     destroy: () => {
       destroyed = true;
       clearAllTimers();
+      stopHeartbeat();
       try {
         const env: ClientEnvelope = { from: myPeerId, leave: true };
         client.publish(c2hTopic, JSON.stringify(env));

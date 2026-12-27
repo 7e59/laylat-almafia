@@ -48,6 +48,7 @@ import { RoomScreen } from './ui/screens/RoomScreen';
 import { SeatingScreen } from './ui/screens/SeatingScreen';
 import { SetupScreen } from './ui/screens/SetupScreen';
 import { VotingScreen } from './ui/screens/VotingScreen';
+import { SwUpdateBanner } from './ui/components/SwUpdateBanner';
 
 function appendRoundEvents(
   history: RoundLog[],
@@ -85,13 +86,32 @@ export const App: React.FC = () => {
   );
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
-  const [roomMode, setRoomMode] = useState<{ open: boolean; initialCode: string }>(() => {
+  const [roomMode, setRoomMode] = useState<{
+    open: boolean;
+    initialCode: string;
+    autoReconnect?: boolean;
+  }>(() => {
     if (typeof window === 'undefined') return { open: false, initialCode: '' };
     const params = new URLSearchParams(window.location.search);
     const code = (params.get('room') ?? '').replace(/\D/g, '').slice(0, 4);
-    return code.length === 4
-      ? { open: true, initialCode: code }
-      : { open: false, initialCode: '' };
+    if (code.length === 4) {
+      return { open: true, initialCode: code };
+    }
+    try {
+      const raw =
+        sessionStorage.getItem('laylat_almafia_room_session_v1') ||
+        localStorage.getItem('laylat_almafia_room_session_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { roomCode?: string; ts?: number };
+        const ageMs = parsed.ts ? Date.now() - parsed.ts : 0;
+        if (parsed.roomCode && parsed.roomCode.length === 4 && ageMs < 2 * 60 * 60 * 1000) {
+          return { open: true, initialCode: '', autoReconnect: true };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { open: false, initialCode: '' };
   });
 
   useEffect(() => {
@@ -499,11 +519,19 @@ export const App: React.FC = () => {
     }));
   };
 
+  const isLocalMatchActive =
+    game.phase !== 'home' &&
+    game.phase !== 'setup' &&
+    game.phase !== 'players' &&
+    game.phase !== 'game_over';
+
   if (roomMode.open) {
     return (
       <div className="app-shell">
+        <SwUpdateBanner suppress={true} />
         <RoomScreen
           initialRoomCode={roomMode.initialCode}
+          autoReconnect={roomMode.autoReconnect}
           onExit={() => setRoomMode({ open: false, initialCode: '' })}
         />
       </div>
@@ -512,6 +540,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
+      <SwUpdateBanner suppress={isLocalMatchActive} />
       {game.phase === 'home' && (
         <HomeScreen
           theme={theme}

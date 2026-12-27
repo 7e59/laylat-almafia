@@ -14,6 +14,7 @@ import type { AppTheme, GroupStatsMap } from '../../storage/persistence';
 import { computeCumulativeTitles } from '../../storage/persistence';
 import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
 import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
+import { IosInstallHint } from '../components/IosInstallHint';
 import { ModalPortal } from '../components/ModalPortal';
 import { RoleModal } from '../components/RoleModal';
 import { TopBar } from '../components/TopBar';
@@ -213,6 +214,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           </section>
         )}
+
+        <IosInstallHint />
 
         <div className="screen-footer">
           <button

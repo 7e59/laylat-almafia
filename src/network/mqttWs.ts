@@ -71,6 +71,7 @@ export interface MqttWsOptions {
   urls: string[];
   clientId: string;
   onConnect: () => void;
+  onDisconnect?: () => void;
   onResume?: () => void;
   onMessage: (topic: string, payload: string) => void;
   onError: (reason: string) => void;
@@ -166,9 +167,9 @@ export class MqttWsClient {
         this.clearPing();
         if (this.closed) return;
 
-        // If we already connected to this broker, stay pinned to the SAME broker
-        // so Host and Guests never split onto different brokers after a brief mobile pause.
-        if (!this.connectedOnce) {
+        if (this.connectedOnce) {
+          this.opts.onDisconnect?.();
+        } else {
           this.urlIndex += 1;
           if (this.urlIndex >= this.opts.urls.length) {
             this.opts.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
@@ -271,6 +272,24 @@ export class MqttWsClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(buildPublishPacket(topic, payload));
     }
+  }
+
+  forceReconnect() {
+    if (this.closed) return;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    this.openSocket();
   }
 
   destroy() {
