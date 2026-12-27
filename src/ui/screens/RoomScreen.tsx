@@ -595,9 +595,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       onClientMessage: (peerId, msg) => {
         const hs = hostStateRef.current;
         if (msg.type === 'join') {
-          // Support seamless reconnect during an active match!
+          // Support seamless reconnect during an active match (even before stale WebRTC socket times out!)
           if (hs.stage !== 'lobby') {
-            const trimmedName = msg.name.trim();
+            const trimmedName = msg.name.trim().toLowerCase();
             const match =
               (msg.reconnectPlayerId
                 ? hs.peers.find(
@@ -605,7 +605,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   )
                 : undefined) ??
               hs.peers.find(
-                (p) => !p.connected && p.name === trimmedName && p.peerId !== 'HOST'
+                (p) =>
+                  p.name.trim().toLowerCase() === trimmedName &&
+                  p.peerId !== 'HOST'
               );
 
             if (!match) {

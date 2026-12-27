@@ -611,10 +611,10 @@ input:focus-visible {
 }
 
 .text-input {
-  flex: 1 1 0%;
   width: 100%;
   min-width: 0;
   height: 48px;
+  flex-shrink: 0;
   padding-inline: 14px;
   border-radius: var(--radius-control);
   background-color: var(--bg-surface);
@@ -624,6 +624,10 @@ input:focus-visible {
   text-align: start;
   transition: border-color var(--dur-fast) var(--ease),
     background-color var(--dur-fast) var(--ease);
+}
+
+.player-input-row .text-input {
+  flex: 1 1 0%;
 }
 
 .text-input:focus {
