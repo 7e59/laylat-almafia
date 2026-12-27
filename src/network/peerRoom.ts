@@ -1,27 +1,25 @@
-import Peer, { type DataConnection } from 'peerjs';
+import { MqttWsClient } from './mqttWs';
 import type { ClientToHostMsg, HostToClientMsg } from './roomProtocol';
 
-const PEER_PREFIX = 'laylat-almafia-room-';
+const MQTT_BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
+];
 
-const PEER_CONFIG = {
-  debug: 0,
-  pingInterval: 5000,
-  config: {
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
-      { urls: 'stun:global.stun.twilio.com:3478' },
-    ],
-  },
-};
+const TOPIC_PREFIX = 'laylat-almafia/v2';
 
 export function generateRoomCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
-export function roomCodeToPeerId(code: string): string {
-  return `${PEER_PREFIX}${code.replace(/\D/g, '')}`;
+function randomClientId(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+}
+
+interface ClientEnvelope {
+  from: string;
+  msg?: ClientToHostMsg;
+  leave?: true;
 }
 
 export interface HostRoomController {
@@ -38,93 +36,58 @@ export function createHostRoom(callbacks: {
   onError: (message: string) => void;
 }): HostRoomController {
   const roomCode = generateRoomCode();
-  const peerId = roomCodeToPeerId(roomCode);
-  const connections = new Map<string, DataConnection>();
-  let destroyed = false;
+  const baseTopic = `${TOPIC_PREFIX}/${roomCode}`;
+  const c2hTopic = `${baseTopic}/c2h`;
+  const broadcastTopic = `${baseTopic}/broadcast`;
   let openedOnce = false;
 
-  const peer = new Peer(peerId, PEER_CONFIG);
-
-  const tryReconnectHost = () => {
-    if (!destroyed && peer.disconnected && !peer.destroyed) {
+  const client = new MqttWsClient({
+    urls: MQTT_BROKERS,
+    clientId: randomClientId(`mafia_h_${roomCode}`),
+    onConnect: () => {
+      client.subscribe(c2hTopic);
+      if (!openedOnce) {
+        openedOnce = true;
+        callbacks.onOpen(roomCode);
+      }
+    },
+    onMessage: (_topic, payload) => {
       try {
-        peer.reconnect();
+        const env = JSON.parse(payload) as ClientEnvelope;
+        if (!env || typeof env.from !== 'string') return;
+        if (env.leave) {
+          callbacks.onClientDisconnect(env.from);
+          return;
+        }
+        if (env.msg && typeof env.msg === 'object' && 'type' in env.msg) {
+          callbacks.onClientMessage(env.from, env.msg);
+        }
       } catch {
-        // ignore
+        // ignore malformed packets
       }
-    }
-  };
-
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'visible') {
-      tryReconnectHost();
-    }
-  };
-  document.addEventListener('visibilitychange', onVisibilityChange);
-
-  peer.on('open', () => {
-    if (!openedOnce) {
-      openedOnce = true;
-      callbacks.onOpen(roomCode);
-    }
-  });
-
-  peer.on('disconnected', () => {
-    if (!destroyed) {
-      window.setTimeout(tryReconnectHost, 1200);
-    }
-  });
-
-  peer.on('connection', (conn) => {
-    connections.set(conn.peer, conn);
-
-    conn.on('data', (data) => {
-      if (data && typeof data === 'object' && 'type' in data) {
-        callbacks.onClientMessage(conn.peer, data as ClientToHostMsg);
+    },
+    onError: (msg) => {
+      if (!openedOnce) {
+        callbacks.onError(msg);
       }
-    });
-
-    conn.on('close', () => {
-      connections.delete(conn.peer);
-      callbacks.onClientDisconnect(conn.peer);
-    });
-  });
-
-  peer.on('error', (err) => {
-    if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') {
-      window.setTimeout(tryReconnectHost, 1500);
-      if (openedOnce) return;
-    }
-    callbacks.onError(
-      err.type === 'unavailable-id'
-        ? 'رمز الغرفة مستخدم حالياً، حاول إنشاء غرفة جديدة'
-        : 'تعذّر فتح الغرفة — تأكد من الاتصال بالشبكة'
-    );
+    },
   });
 
   return {
     roomCode,
-    sendTo: (id, msg) => {
-      const conn = connections.get(id);
-      if (conn && conn.open) {
-        conn.send(msg);
-      }
+    sendTo: (peerId, msg) => {
+      client.publish(`${baseTopic}/h2c/${peerId}`, JSON.stringify(msg));
     },
     broadcast: (msg) => {
-      for (const conn of connections.values()) {
-        if (conn.open) {
-          conn.send(msg);
-        }
-      }
+      client.publish(broadcastTopic, JSON.stringify(msg));
     },
     destroy: () => {
-      destroyed = true;
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      for (const conn of connections.values()) {
-        conn.close();
+      try {
+        client.publish(broadcastTopic, JSON.stringify({ type: 'room_closed' }));
+      } catch {
+        // ignore
       }
-      connections.clear();
-      peer.destroy();
+      client.destroy();
     },
   };
 }
@@ -145,73 +108,114 @@ export function joinHostRoom(
   },
   reconnectPlayerId?: string
 ): ClientRoomController {
-  const peer = new Peer(PEER_CONFIG);
-  let conn: DataConnection | null = null;
-  let connected = false;
+  const cleanCode = roomCode.replace(/\D/g, '');
+  const baseTopic = `${TOPIC_PREFIX}/${cleanCode}`;
+  const c2hTopic = `${baseTopic}/c2h`;
+  const broadcastTopic = `${baseTopic}/broadcast`;
+  const myPeerId = randomClientId('p');
+  const myDirectTopic = `${baseTopic}/h2c/${myPeerId}`;
+
+  let joined = false;
   let destroyed = false;
+  const timers: number[] = [];
 
-  const connectTimeout = window.setTimeout(() => {
-    if (!connected && !destroyed) {
-      callbacks.onError(
-        'انتهت مهلة الاتصال بالغرفة — تأكد أن شاشة المضيف مفتوحة وأن الإنترنت متصل'
-      );
-      peer.destroy();
+  const clearAllTimers = () => {
+    while (timers.length > 0) {
+      const t = timers.pop();
+      if (t !== undefined) window.clearTimeout(t);
     }
-  }, 12000);
+  };
 
-  peer.on('open', () => {
-    conn = peer.connect(roomCodeToPeerId(roomCode), { reliable: true });
-
-    conn.on('open', () => {
-      connected = true;
-      window.clearTimeout(connectTimeout);
-      callbacks.onConnected();
-      conn?.send({
+  const sendJoinPacket = () => {
+    if (destroyed || joined) return;
+    const env: ClientEnvelope = {
+      from: myPeerId,
+      msg: {
         type: 'join',
         name: playerName.trim() || 'لاعب',
         reconnectPlayerId,
-      });
-    });
+      },
+    };
+    client.publish(c2hTopic, JSON.stringify(env));
+  };
 
-    conn.on('data', (data) => {
-      if (data && typeof data === 'object' && 'type' in data) {
-        callbacks.onMessage(data as HostToClientMsg);
+  const client = new MqttWsClient({
+    urls: MQTT_BROKERS,
+    clientId: randomClientId(`mafia_c_${cleanCode}`),
+    onConnect: () => {
+      client.subscribe(broadcastTopic);
+      client.subscribe(myDirectTopic);
+
+      if (!joined) {
+        // Wait 250ms for SUBACK, then send join (with retries at 2.5s and 5s)
+        timers.push(window.setTimeout(sendJoinPacket, 250));
+        timers.push(window.setTimeout(sendJoinPacket, 2500));
+        timers.push(window.setTimeout(sendJoinPacket, 5000));
+        timers.push(
+          window.setTimeout(() => {
+            if (!joined && !destroyed) {
+              callbacks.onError(
+                'لم يتم العثور على الغرفة — تأكد من الرمز وأن المضيف داخل الغرفة'
+              );
+              client.destroy();
+            }
+          }, 9000)
+        );
       }
-    });
+    },
+    onMessage: (_topic, payload) => {
+      try {
+        const parsed = JSON.parse(payload) as HostToClientMsg | { type: 'room_closed' };
+        if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) return;
 
-    conn.on('close', () => {
-      window.clearTimeout(connectTimeout);
-      callbacks.onDisconnect();
-    });
+        if (parsed.type === 'room_closed') {
+          if (joined) {
+            clearAllTimers();
+            client.destroy();
+            callbacks.onDisconnect();
+          }
+          return;
+        }
 
-    conn.on('error', () => {
-      window.clearTimeout(connectTimeout);
-      callbacks.onError('فشل الاتصال بالغرفة — تأكد من صحة الرمز');
-    });
-  });
+        if (parsed.type === 'joined' || parsed.type === 'error') {
+          clearAllTimers();
+          if (parsed.type === 'joined' && !joined) {
+            joined = true;
+            callbacks.onConnected();
+          }
+          if (parsed.type === 'error' && !joined) {
+            callbacks.onConnected();
+          }
+        }
 
-  peer.on('error', (err) => {
-    window.clearTimeout(connectTimeout);
-    if (err.type === 'peer-unavailable') {
-      callbacks.onError(
-        'لم يتم العثور على الغرفة — تأكد أن المضيف ما زال داخل الغرفة وأن الرمز صحيح'
-      );
-    } else {
-      callbacks.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
-    }
+        if (joined || parsed.type === 'error') {
+          callbacks.onMessage(parsed);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    onError: (msg) => {
+      clearAllTimers();
+      callbacks.onError(msg);
+    },
   });
 
   return {
     send: (msg) => {
-      if (conn && conn.open) {
-        conn.send(msg);
-      }
+      const env: ClientEnvelope = { from: myPeerId, msg };
+      client.publish(c2hTopic, JSON.stringify(env));
     },
     destroy: () => {
       destroyed = true;
-      window.clearTimeout(connectTimeout);
-      conn?.close();
-      peer.destroy();
+      clearAllTimers();
+      try {
+        const env: ClientEnvelope = { from: myPeerId, leave: true };
+        client.publish(c2hTopic, JSON.stringify(env));
+      } catch {
+        // ignore
+      }
+      client.destroy();
     },
   };
 }
