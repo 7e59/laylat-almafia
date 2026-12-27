@@ -71,6 +71,7 @@ export interface MqttWsOptions {
   urls: string[];
   clientId: string;
   onConnect: () => void;
+  onResume?: () => void;
   onMessage: (topic: string, payload: string) => void;
   onError: (reason: string) => void;
 }
@@ -92,16 +93,21 @@ export class MqttWsClient {
     this.opts = opts;
     if (typeof document !== 'undefined') {
       this.onVisibility = () => {
-        if (
-          document.visibilityState === 'visible' &&
-          !this.closed &&
-          (!this.ws || this.ws.readyState === WebSocket.CLOSED)
-        ) {
-          if (this.reconnectTimer !== null) {
-            window.clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
+        if (document.visibilityState === 'visible' && !this.closed) {
+          if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+            if (this.reconnectTimer !== null) {
+              window.clearTimeout(this.reconnectTimer);
+              this.reconnectTimer = null;
+            }
+            this.openSocket();
+          } else if (this.ws.readyState === WebSocket.OPEN) {
+            try {
+              this.ws.send(new Uint8Array([0xc0, 0x00]));
+            } catch {
+              // ignore
+            }
+            this.opts.onResume?.();
           }
-          this.openSocket();
         }
       };
       document.addEventListener('visibilitychange', this.onVisibility);

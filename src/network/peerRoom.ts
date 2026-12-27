@@ -46,10 +46,15 @@ export function createHostRoom(callbacks: {
     clientId: randomClientId(`mafia_h_${roomCode}`),
     onConnect: () => {
       client.subscribe(c2hTopic);
+      client.publish(broadcastTopic, JSON.stringify({ type: 'host_ready' }));
       if (!openedOnce) {
         openedOnce = true;
         callbacks.onOpen(roomCode);
       }
+    },
+    onResume: () => {
+      client.subscribe(c2hTopic);
+      client.publish(broadcastTopic, JSON.stringify({ type: 'host_ready' }));
     },
     onMessage: (_topic, payload) => {
       try {
@@ -147,26 +152,36 @@ export function joinHostRoom(
       client.subscribe(myDirectTopic);
 
       if (!joined) {
-        // Wait 250ms for SUBACK, then send join (with retries at 2.5s and 5s)
-        timers.push(window.setTimeout(sendJoinPacket, 250));
-        timers.push(window.setTimeout(sendJoinPacket, 2500));
-        timers.push(window.setTimeout(sendJoinPacket, 5000));
+        // Wait 250ms for SUBACK, then retry join every 2s up to 18s (covers host briefly switching to WhatsApp to share link)
+        for (const delay of [250, 2000, 4000, 6000, 8500, 11000, 14000]) {
+          timers.push(window.setTimeout(sendJoinPacket, delay));
+        }
         timers.push(
           window.setTimeout(() => {
             if (!joined && !destroyed) {
               callbacks.onError(
-                'لم يتم العثور على الغرفة — تأكد من الرمز وأن المضيف داخل الغرفة'
+                'لم يتم العثور على الغرفة — تأكد من الرمز وأن شاشة المضيف مفتوحة على الغرفة'
               );
               client.destroy();
             }
-          }, 9000)
+          }, 18000)
         );
       }
     },
     onMessage: (_topic, payload) => {
       try {
-        const parsed = JSON.parse(payload) as HostToClientMsg | { type: 'room_closed' };
+        const parsed = JSON.parse(payload) as
+          | HostToClientMsg
+          | { type: 'room_closed' }
+          | { type: 'host_ready' };
         if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) return;
+
+        if (parsed.type === 'host_ready') {
+          if (!joined && !destroyed) {
+            sendJoinPacket();
+          }
+          return;
+        }
 
         if (parsed.type === 'room_closed') {
           if (joined) {
