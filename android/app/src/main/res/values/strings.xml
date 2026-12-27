@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ليلة المافيا</string>
+    <string name="title_activity_main">ليلة المافيا</string>
+    <string name="package_name">io.opensource.laylatalmafia</string>
+    <string name="custom_url_scheme">io.opensource.laylatalmafia</string>
+</resources>
