@@ -289,7 +289,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   update({ nightMode: 'voice_auto' });
                 }}
               >
-                راوي صوتي خليجي
+                راوي صوتي
               </button>
               <button
                 type="button"
@@ -302,7 +302,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             </div>
             <span className="text-muted">
               {settings.nightMode === 'voice_auto'
-                ? 'ينادي التطبيق الأدوار تلقائياً بالصوت الخليجي (افتح عينك / غمّض عينك) دون الحاجة لراوٍ بشري'
+                ? 'ينادي التطبيق الأدوار تلقائياً بالصوت (افتح عينك / أغلق عينك) دون الحاجة لراوٍ بشري'
                 : settings.nightMode === 'moderator'
                 ? 'شخص واحد يقرأ نصوص الليل ويسجل اختيارات الأدوار النشطة بسرعة دون تمرير الجهاز'
                 : 'يمرّر الجهاز على جميع اللاعبين الأحياء بسرية تامة دون الحاجة إلى راوٍ'}
@@ -317,7 +317,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                   playNarratorClip('night_start');
                 }}
               >
-                تجربة صوت الراوي الخليجي الآن
+                تجربة صوت الراوي الآن
               </button>
             )}
           </div>

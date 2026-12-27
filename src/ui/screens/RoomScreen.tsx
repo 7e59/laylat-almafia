@@ -903,7 +903,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 </div>
                 <h1 className="heading-xl">كل لاعب بجواله</h1>
                 <p className="text-secondary" style={{ margin: 0, maxWidth: 320 }}>
-                  العبوا معاً من الأندرويد والآيفون في نفس الغرفة برمز من 4 أرقام مع الراوي الصوتي الخليجي التلقائي
+                  العبوا معاً من الأندرويد والآيفون في نفس الغرفة برمز من 4 أرقام مع الراوي الصوتي التلقائي
                 </p>
               </div>
 
@@ -1105,7 +1105,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             <div className="surface-card stack-xs">
               <div className="row-between">
                 <div className="stack-xs" style={{ gap: 2 }}>
-                  <span style={{ fontWeight: 500 }}>الراوي الصوتي الخليجي</span>
+                  <span style={{ fontWeight: 500 }}>الراوي الصوتي</span>
                   <span className="text-muted">
                     ينادي الأدوار تلقائياً من سماعة جهاز المضيف
                   </span>
@@ -1133,7 +1133,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     playNarratorClip('night_start');
                   }}
                 >
-                  تجربة صوت الراوي الخليجي الآن
+                  تجربة صوت الراوي الآن
                 </button>
               )}
             </div>

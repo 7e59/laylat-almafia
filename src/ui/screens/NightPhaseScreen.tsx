@@ -290,7 +290,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
           endSlot={
             <span className="phase-badge night">
               <MicIcon size={15} />
-              <span>{isVoiceAuto ? 'راوي صوتي خليجي' : 'وضع الراوي'}</span>
+              <span>{isVoiceAuto ? 'الراوي الصوتي' : 'وضع الراوي'}</span>
             </span>
           }
           onExit={onExit}
