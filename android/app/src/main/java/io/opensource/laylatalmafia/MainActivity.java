@@ -4,7 +4,6 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebView;
-import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -30,26 +29,8 @@ public class MainActivity extends BridgeActivity {
 
         WebView initialWebView = getBridge() != null ? getBridge().getWebView() : null;
         if (initialWebView != null) {
+            initialWebView.setBackgroundColor(Color.parseColor("#0D0C0E"));
             initialWebView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         }
-
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
-                if (webView == null) {
-                    finish();
-                    return;
-                }
-                webView.evaluateJavascript(
-                    "(function(){ if (window.__mafiaOnHome) { return 'HOME'; } window.dispatchEvent(new CustomEvent('android-back-pressed')); return 'HANDLED'; })()",
-                    value -> {
-                        if ("\"HOME\"".equals(value)) {
-                            moveTaskToBack(true);
-                        }
-                    }
-                );
-            }
-        });
     }
 }

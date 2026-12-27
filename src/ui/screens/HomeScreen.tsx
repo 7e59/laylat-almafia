@@ -14,6 +14,7 @@ import type { AppTheme, GroupStatsMap } from '../../storage/persistence';
 import { computeCumulativeTitles } from '../../storage/persistence';
 import { BookIcon, CloseIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
 import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
+import { HowToPlayModal } from '../components/HowToPlayModal';
 import { IosInstallHint } from '../components/IosInstallHint';
 import { ModalPortal } from '../components/ModalPortal';
 import { RoleModal } from '../components/RoleModal';
@@ -49,6 +50,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenRooms,
 }) => {
   const [showGuide, setShowGuide] = useState(false);
+  const [howToPlayOpen, setHowToPlayOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState<RoleId | null>(null);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [titlesOpen, setTitlesOpen] = useState(false);
@@ -122,19 +124,43 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 color: 'var(--brass)',
               }}
             >
-              <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <svg width="52" height="52" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                {/* Fedora crown */}
                 <path
-                  d="M24 6L40 24L24 42L8 24L24 6Z"
+                  d="M15.5 22L18 11.5C18.5 9.8 20.5 9.2 22.2 10.2L24 11.3L25.8 10.2C27.5 9.2 29.5 9.8 30 11.5L32.5 22"
                   stroke="currentColor"
-                  strokeWidth="1.5"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
+                {/* Accent hat band */}
                 <path
-                  d="M15 24h18"
+                  d="M16.1 19.6H31.9"
                   stroke="var(--accent)"
-                  strokeWidth="1.5"
+                  strokeWidth="2.2"
                   strokeLinecap="round"
                 />
-                <circle cx="24" cy="24" r="4" stroke="currentColor" strokeWidth="1.5" />
+                {/* Fedora brim */}
+                <path
+                  d="M8.5 23.2C14.5 21.4 33.5 21.4 39.5 23.2"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                />
+                {/* Shadowed face & suit collar */}
+                <path
+                  d="M15 38L19.5 29.5L24 35.5L28.5 29.5L33 38"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M24 35.5V39"
+                  stroke="var(--accent)"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
               </svg>
             </div>
           </div>
@@ -235,14 +261,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <span>غرفة جماعية (كل لاعب بجواله)</span>
           </button>
 
-          <button
-            type="button"
-            className="btn btn-ghost btn-full"
-            onClick={() => setShowGuide(true)}
-          >
-            <BookIcon size={18} />
-            <span>دليل الأدوار والقواعد ({ALL_ROLE_ORDER.length})</span>
-          </button>
+          <div className="row-between" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ flex: 1, fontSize: 14, paddingInline: 12 }}
+              onClick={() => setShowGuide(true)}
+            >
+              <BookIcon size={17} />
+              <span>دليل الأدوار ({ALL_ROLE_ORDER.length})</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ flex: 1, fontSize: 14, paddingInline: 12 }}
+              onClick={() => setHowToPlayOpen(true)}
+            >
+              <span>كيف تلعب؟</span>
+            </button>
+          </div>
 
           <p
             className="text-muted"
@@ -300,6 +337,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             })}
           </div>
         </ModalPortal>
+
+        <HowToPlayModal
+          open={howToPlayOpen}
+          onClose={() => setHowToPlayOpen(false)}
+        />
 
         <RoleModal roleId={selectedRole} onClose={() => setSelectedRole(null)} />
 
@@ -413,6 +455,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <span className="switch-thumb" />
             </button>
           </div>
+
+          <a
+            href="https://github.com/7e59/laylat-almafia/issues/new/choose"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rule-row"
+            style={{ textDecoration: 'none', color: 'inherit' }}
+          >
+            <div className="stack-xs" style={{ gap: 2 }}>
+              <span style={{ fontWeight: 500 }}>الإبلاغ عن مشكلة أو اقتراح</span>
+              <span className="text-muted">افتح صفحة GitHub Issues لإرسال ملاحظتك</span>
+            </div>
+            <span className="text-muted" style={{ fontSize: 13 }}>
+              فتح
+            </span>
+          </a>
 
           <div className="row-between text-muted" style={{ paddingTop: 4 }}>
             <span>الإصدار</span>

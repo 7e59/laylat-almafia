@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { playNarratorClip, unlockNarratorAudio } from '../../audio/narrator';
 import { APP_CONFIG } from '../../config/app';
 import {
+  computeAutoBalancedSettings,
   countRoleSlots,
   GAME_PRESETS,
   getMaxMafiaForPlayers,
@@ -48,6 +49,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   );
   const [infoRole, setInfoRole] = useState<RoleId | null>(null);
   const [disabledHint, setDisabledHint] = useState<string | null>(null);
+  const [autoBalanceHint, setAutoBalanceHint] = useState<string | null>(null);
   const [houseRulesOpen, setHouseRulesOpen] = useState(false);
 
   const maxMafia = getMaxMafiaForPlayers(settings.playerCount);
@@ -230,7 +232,29 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
         {/* Special Roles */}
         <section className="stack-sm">
-          <h2 className="section-label">الأدوار الخاصة</h2>
+          <div className="row-between">
+            <h2 className="section-label">الأدوار الخاصة</h2>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ minHeight: 34, paddingInline: 12, fontSize: 12 }}
+              onClick={() => {
+                onChange(computeAutoBalancedSettings(settings));
+                setDisabledHint(null);
+                setAutoBalanceHint(
+                  `تم توزيع الأدوار بتوازن تلقائي لـ ${settings.playerCount} لاعبين`
+                );
+                window.setTimeout(() => setAutoBalanceHint(null), 2600);
+              }}
+            >
+              توزيع متوازن تلقائياً
+            </button>
+          </div>
+          {autoBalanceHint && (
+            <div className="surface-card success-tint" style={{ padding: '8px 12px', fontSize: 13 }}>
+              {autoBalanceHint}
+            </div>
+          )}
           {disabledHint && (
             <div className="surface-card brass-tint" style={{ padding: '10px 14px', fontSize: 13 }}>
               {disabledHint}

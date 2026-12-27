@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   assignPlayers,
+  buildPrivateRoleForPlayer,
   buildRoleDeck,
+  canPlayerPerformNightStep,
   checkTeamWinner,
   createDefaultSettings,
   createInitialGameState,
   GAME_PRESETS,
+  getPublicRevealedRole,
   inspectPlayerForDetective,
   inspectPlayerForSpy,
   resolveDayVotes,
   resolveHunterRevenge,
   resolveNightPhase,
+  sanitizeNightActionTargets,
   sanitizeSettings,
 } from './gameEngine';
 import type { GameState, Player } from './types';
@@ -274,5 +278,83 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     nonMafia[0].alive = false;
     nonMafia[1].alive = false;
     expect(checkTeamWinner(players)?.type).toBe('mafia');
+  });
+
+  it('المُخرِس يختار لاعباً واحداً فقط ولا يُسمح لغيره بتنفيذ دوره', () => {
+    const muter = makePlayer('p1', 'راشد', 'muter', 1);
+    const citizen = makePlayer('p2', 'نورة', 'citizen', 2);
+    const doctor = makePlayer('p3', 'فيصل', 'doctor', 3);
+    const mafia = makePlayer('p4', 'خالد', 'mafia', 4);
+
+    // Role ownership check: ONLY the actual alive muter can perform 'muter' step
+    expect(canPlayerPerformNightStep(muter, 'muter')).toBe(true);
+    expect(canPlayerPerformNightStep(citizen, 'muter')).toBe(false);
+    expect(canPlayerPerformNightStep(doctor, 'muter')).toBe(false);
+    expect(canPlayerPerformNightStep(mafia, 'muter')).toBe(false);
+    expect(canPlayerPerformNightStep({ ...muter, alive: false }, 'muter')).toBe(false);
+
+    // Single-target enforcement even if rawTargets has multiple IDs or killsPerNight is 2
+    const aliveIds = new Set(['p1', 'p2', 'p3', 'p4']);
+    const sanitized = sanitizeNightActionTargets({
+      step: 'muter',
+      rawTargets: ['p2', 'p3', 'p4'],
+      actorId: 'p1',
+      maxKills: 2,
+      allowDoctorSelfSave: true,
+      lastDoctorTargetId: null,
+      preventConsecutiveDoctorSave: true,
+      lastMutedTargetId: null,
+      alivePlayerIds: aliveIds,
+    });
+    expect(sanitized).toEqual(['p2']);
+    expect(sanitized).toHaveLength(1);
+
+    // Blocks self-mute and consecutive mute of the same target
+    const blockedConsecutive = sanitizeNightActionTargets({
+      step: 'muter',
+      rawTargets: ['p1', 'p2'],
+      actorId: 'p1',
+      maxKills: 2,
+      allowDoctorSelfSave: true,
+      lastDoctorTargetId: null,
+      preventConsecutiveDoctorSave: true,
+      lastMutedTargetId: 'p2',
+      alivePlayerIds: aliveIds,
+    });
+    expect(blockedConsecutive).toEqual([]);
+  });
+
+  it('دور الجاسوس وكونه مافيا لا ينكشفان لأي لاعب غير مخوّل', () => {
+    const players: Player[] = [
+      makePlayer('p1', 'علي', 'spy', 1),
+      makePlayer('p2', 'خالد', 'mafia', 2),
+      makePlayer('p3', 'سارة', 'citizen', 3),
+      makePlayer('p4', 'عمر', 'detective', 4),
+      makePlayer('p5', 'هند', 'doctor', 5),
+    ];
+
+    // Non-Mafia players must NEVER receive Spy or Mafia teammates
+    for (const innocentId of ['p3', 'p4', 'p5']) {
+      const payload = buildPrivateRoleForPlayer(players, innocentId);
+      expect(payload).not.toBeNull();
+      expect(payload!.playerId).toBe(innocentId);
+      expect(payload!.teammates).toEqual([]);
+    }
+
+    // Mafia teammate CAN see Spy, and Spy CAN see Mafia teammate
+    const mafiaPayload = buildPrivateRoleForPlayer(players, 'p2');
+    expect(mafiaPayload!.teammates.map((t) => t.id)).toEqual(['p1']);
+
+    // Public snapshot must NEVER reveal living Spy's role during the game
+    expect(getPublicRevealedRole(players[0], false, true)).toBeUndefined();
+    expect(getPublicRevealedRole(players[0], false, false)).toBeUndefined();
+    // Only revealed on Game Over
+    expect(getPublicRevealedRole(players[0], true, false)).toBe('spy');
+
+    // Detective inspection reports only team-level result without leaking exact role name "الجاسوس"
+    const detResult = inspectPlayerForDetective(players[0]);
+    expect(detResult.isMafia).toBe(true);
+    expect(detResult.label).toBe('من المافيا');
+    expect(detResult.label).not.toContain('الجاسوس');
   });
 });

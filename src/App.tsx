@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
 import {
   assignPlayers,
   createEmptyNightActions,
@@ -49,6 +50,7 @@ import { SeatingScreen } from './ui/screens/SeatingScreen';
 import { SetupScreen } from './ui/screens/SetupScreen';
 import { VotingScreen } from './ui/screens/VotingScreen';
 import { SwUpdateBanner } from './ui/components/SwUpdateBanner';
+import { closeTopmostModal, ModalPortal } from './ui/components/ModalPortal';
 
 function appendRoundEvents(
   history: RoundLog[],
@@ -86,6 +88,8 @@ export const App: React.FC = () => {
   );
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  const [exitHintVisible, setExitHintVisible] = useState(false);
+  const lastHomeBackTsRef = useRef(0);
   const [roomMode, setRoomMode] = useState<{
     open: boolean;
     initialCode: string;
@@ -161,16 +165,22 @@ export const App: React.FC = () => {
     }
   }, [game.phase, roomMode.open]);
 
-  // Handle Android hardware Back button dispatched by MainActivity
+  // Handle Android hardware Back button via @capacitor/app
   useEffect(() => {
-    (window as unknown as { __mafiaOnHome?: boolean }).__mafiaOnHome =
-      game.phase === 'home' && !confirmExitOpen;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    let hintTimer: number | null = null;
 
-    const onAndroidBack = () => {
-      if (confirmExitOpen) {
-        setConfirmExitOpen(false);
+    const handleBack = () => {
+      // 1. Close topmost open ModalPortal first
+      if (closeTopmostModal()) {
         return;
       }
+      // 2. If inside Room Mode, delegate to RoomScreen (opens leave confirm or navigates back)
+      if (roomMode.open) {
+        window.dispatchEvent(new CustomEvent('room-back-pressed'));
+        return;
+      }
+      // 3. Sub-screens & active local match
       if (game.phase === 'setup') {
         setGame((prev) => ({ ...prev, phase: 'home' }));
       } else if (game.phase === 'players') {
@@ -182,14 +192,29 @@ export const App: React.FC = () => {
         }));
       } else if (game.phase !== 'home') {
         setConfirmExitOpen(true);
+      } else {
+        // 4. Home screen: double-tap within 2s to exit
+        const now = Date.now();
+        if (now - lastHomeBackTsRef.current < 2000) {
+          void CapApp.exitApp();
+        } else {
+          lastHomeBackTsRef.current = now;
+          setExitHintVisible(true);
+          if (hintTimer !== null) window.clearTimeout(hintTimer);
+          hintTimer = window.setTimeout(() => setExitHintVisible(false), 2000);
+        }
       }
     };
 
-    window.addEventListener('android-back-pressed', onAndroidBack);
+    void CapApp.addListener('backButton', handleBack).then((h) => {
+      listenerHandle = h;
+    });
+
     return () => {
-      window.removeEventListener('android-back-pressed', onAndroidBack);
+      if (hintTimer !== null) window.clearTimeout(hintTimer);
+      void listenerHandle?.remove();
     };
-  }, [game.phase, confirmExitOpen]);
+  }, [game.phase, roomMode.open]);
 
   const handleSettingsChange = (next: GameSettings) => {
     saveSettings(next);
@@ -699,37 +724,53 @@ export const App: React.FC = () => {
         />
       )}
 
-      {confirmExitOpen && (
+      <ModalPortal
+        open={confirmExitOpen}
+        onClose={() => setConfirmExitOpen(false)}
+        labelledBy="exit-modal-title"
+      >
+        <h2 id="exit-modal-title" className="heading-lg">
+          إنهاء الجولة الحالية؟
+        </h2>
+        <p className="text-secondary" style={{ margin: 0 }}>
+          سيتم فقدان تقدّم الجولة الحالية والعودة إلى الشاشة الرئيسية.
+        </p>
+        <div className="stack-xs">
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={confirmExit}
+          >
+            نعم، إنهاء الجولة
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-full"
+            onClick={() => setConfirmExitOpen(false)}
+          >
+            متابعة اللعب
+          </button>
+        </div>
+      </ModalPortal>
+
+      {exitHintVisible && (
         <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="exit-modal-title"
-          onClick={() => setConfirmExitOpen(false)}
+          role="status"
+          style={{
+            position: 'fixed',
+            bottom: 'calc(24px + var(--safe-bottom))',
+            insetInline: 24,
+            maxWidth: 360,
+            marginInline: 'auto',
+            zIndex: 80,
+            pointerEvents: 'none',
+          }}
         >
-          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
-            <h2 id="exit-modal-title" className="heading-lg">
-              إنهاء الجولة الحالية؟
-            </h2>
-            <p className="text-secondary" style={{ margin: 0 }}>
-              سيتم فقدان تقدّم الجولة الحالية والعودة إلى الشاشة الرئيسية.
-            </p>
-            <div className="stack-xs">
-              <button
-                type="button"
-                className="btn btn-primary btn-full"
-                onClick={confirmExit}
-              >
-                نعم، إنهاء الجولة
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-full"
-                onClick={() => setConfirmExitOpen(false)}
-              >
-                متابعة اللعب
-              </button>
-            </div>
+          <div
+            className="surface-card elevated"
+            style={{ textAlign: 'center', padding: '10px 16px', fontSize: 13 }}
+          >
+            اضغط مرة أخرى للخروج من التطبيق
           </div>
         </div>
       )}

@@ -44,6 +44,7 @@ export interface PublicPlayerView {
 }
 
 export interface PrivateRolePayload {
+  playerId?: string;
   role: RoleId;
   teammates: { id: string; name: string; role: RoleId }[];
   loverPartner?: { id: string; name: string };

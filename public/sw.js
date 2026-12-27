@@ -1,8 +1,12 @@
-const CACHE_NAME = 'laylat-almafia-v2.4.6';
+const CACHE_NAME = 'laylat-almafia-v2.4.7';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['./', './index.html', './manifest.json']))
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        cache.addAll(['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'])
+      )
   );
 });
 

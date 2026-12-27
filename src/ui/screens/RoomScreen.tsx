@@ -19,14 +19,16 @@ import {
 import { computeRoundAwards } from '../../engine/awards';
 import {
   assignPlayers,
+  buildPrivateRoleForPlayer,
+  canPlayerPerformNightStep,
   checkTeamWinner,
+  computeAutoBalancedSettings,
   countRoleSlots,
   createDefaultSettings,
   createEmptyNightActions,
   getAlivePlayers,
-  getLoverPartner,
-  getMafiaTeammates,
   getMaxMafiaForPlayers,
+  getPublicRevealedRole,
   getRoleMinPlayers,
   getRoleSeatCost,
   inspectPlayerForDetective,
@@ -34,6 +36,7 @@ import {
   resolveDayVotes,
   resolveHunterRevenge,
   resolveNightPhase,
+  sanitizeNightActionTargets,
   sanitizeSettings,
 } from '../../engine/gameEngine';
 import { isMafiaTeam, ROLES, SPECIAL_ROLE_ORDER } from '../../engine/roles';
@@ -80,6 +83,7 @@ import {
   ChevronDownIcon,
   ClockIcon,
   CloseIcon,
+  EyeIcon,
   InfoIcon,
   MoonIcon,
   RoleCrest,
@@ -208,6 +212,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [spyChoice, setSpyChoice] = useState<SpyNightChoice | null>(null);
   const [submittedNightStep, setSubmittedNightStep] = useState<string | null>(null);
   const [voteSelection, setVoteSelection] = useState<string | 'skip' | null>(null);
+  const [voteSubmitting, setVoteSubmitting] = useState(false);
+  const [nightSubmitting, setNightSubmitting] = useState(false);
   const [hunterSelection, setHunterSelection] = useState<string | null>(null);
   const [lobbySettingsOpen, setLobbySettingsOpen] = useState(false);
   const [infoRole, setInfoRole] = useState<RoleId | null>(null);
@@ -226,6 +232,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [myLastWillDraft, setMyLastWillDraft] = useState('');
   const [lastWillSavedToast, setLastWillSavedToast] = useState(false);
   const [tvModeOpen, setTvModeOpen] = useState(false);
+  const [privacyShieldOpen, setPrivacyShieldOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [connectionLost, setConnectionLost] = useState(false);
   const [managePlayersOpen, setManagePlayersOpen] = useState(false);
@@ -240,6 +247,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
   const hostStateRef = useRef<{
     roomCode: string;
+    nextPlayerSeq: number;
     peers: HostPeerRecord[];
     settings: GameSettings;
     players: Player[];
@@ -269,6 +277,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     unlockedGhostIds: Set<string>;
   }>({
     roomCode: '',
+    nextPlayerSeq: 2,
     peers: [],
     settings: createDefaultSettings(),
     players: [],
@@ -327,6 +336,31 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }, 8000);
     return () => window.clearInterval(id);
   }, [entryMode, Boolean(snapshot)]);
+
+  // Handle Android hardware Back button inside Room Mode
+  useEffect(() => {
+    const onRoomBack = () => {
+      if (privacyShieldOpen) {
+        setPrivacyShieldOpen(false);
+        return;
+      }
+      if (tvModeOpen) {
+        setTvModeOpen(false);
+        return;
+      }
+      if (!snapshot) {
+        if (entryMode !== 'choose') {
+          setEntryMode('choose');
+        } else {
+          onExit();
+        }
+        return;
+      }
+      setConfirmLeaveOpen(true);
+    };
+    window.addEventListener('room-back-pressed', onRoomBack);
+    return () => window.removeEventListener('room-back-pressed', onRoomBack);
+  }, [privacyShieldOpen, tvModeOpen, snapshot, entryMode, onExit]);
 
   useEffect(() => {
     return () => {
@@ -396,8 +430,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           }))
         : hs.players.map((p) => {
             const peer = hs.peers.find((x) => x.playerId === p.id);
-            const showRole =
-              isGameOver || (!p.alive && hs.settings.revealEliminatedRole);
             return {
               id: p.id,
               seatNumber: p.seatNumber,
@@ -406,7 +438,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               isHost: peer?.peerId === 'HOST',
               connected: peer?.connected ?? false,
               eliminatedRound: p.eliminatedRound,
-              revealedRole: showRole ? p.role : undefined,
+              revealedRole: getPublicRevealedRole(
+                p,
+                isGameOver,
+                hs.settings.revealEliminatedRole
+              ),
               revealedLastWill: !p.alive && p.lastWill ? p.lastWill : undefined,
             };
           });
@@ -727,7 +763,22 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
     if (msg.type === 'night_action' && hs.stage === 'night' && hs.activeNightStep === msg.step) {
       const actor = hs.players.find((p) => p.id === playerId && p.alive);
+      if (!canPlayerPerformNightStep(actor, msg.step)) return;
       if (!actor) return;
+
+      const aliveIds = new Set(getAlivePlayers(hs.players).map((p) => p.id));
+      const safeTargets = sanitizeNightActionTargets({
+        step: msg.step,
+        rawTargets: Array.isArray(msg.targets) ? msg.targets : [],
+        actorId: actor.id,
+        maxKills: hs.settings.killsPerNight,
+        allowDoctorSelfSave: hs.settings.allowDoctorSelfSave,
+        lastDoctorTargetId: hs.lastDoctorTargetId,
+        preventConsecutiveDoctorSave: hs.settings.preventConsecutiveDoctorSave,
+        lastMutedTargetId: hs.lastMutedTargetId,
+        alivePlayerIds: aliveIds,
+      });
+      if (safeTargets.length === 0) return;
 
       const targetNames = (ids: string[]) =>
         ids
@@ -736,38 +787,28 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           .join(' و ');
 
       if (msg.step === 'mafia') {
-        hs.nightActions.mafiaTargets = msg.targets;
-        if (msg.targets.length > 0) {
-          pushGhostFeed(`المافيا استهدفت: ${targetNames(msg.targets)}`);
-        }
+        hs.nightActions.mafiaTargets = safeTargets;
+        pushGhostFeed(`المافيا استهدفت: ${targetNames(safeTargets)}`);
       } else if (msg.step === 'silencer') {
-        hs.nightActions.silencerTargetId = msg.targets[0];
-        if (hs.nightActions.mafiaTargets.length === 0 && msg.targets[0]) {
-          hs.nightActions.mafiaTargets = [msg.targets[0]];
+        hs.nightActions.silencerTargetId = safeTargets[0];
+        if (hs.nightActions.mafiaTargets.length === 0) {
+          hs.nightActions.mafiaTargets = [safeTargets[0]];
         }
-        if (msg.targets[0]) {
-          pushGhostFeed(`المُعطّل عطّل قدرة: ${targetNames([msg.targets[0]])}`);
-        }
+        pushGhostFeed(`المُعطّل عطّل قدرة: ${targetNames([safeTargets[0]])}`);
       } else if (msg.step === 'muter') {
-        hs.nightActions.muterTargetId = msg.targets[0];
-        if (msg.targets[0]) {
-          pushGhostFeed(`المُخرِس أخرس: ${targetNames([msg.targets[0]])}`);
-        }
+        hs.nightActions.muterTargetId = safeTargets[0];
+        pushGhostFeed(`المُخرِس أخرس: ${targetNames([safeTargets[0]])}`);
       } else if (msg.step === 'serial_killer') {
-        hs.nightActions.serialKillerTargetId = msg.targets[0];
-        if (msg.targets[0]) {
-          pushGhostFeed(`القاتل المتسلسل استهدف: ${targetNames([msg.targets[0]])}`);
-        }
+        hs.nightActions.serialKillerTargetId = safeTargets[0];
+        pushGhostFeed(`القاتل المتسلسل استهدف: ${targetNames([safeTargets[0]])}`);
       } else if (msg.step === 'spy') {
         hs.nightActions.spyChoice = msg.spyChoice;
         if (msg.spyChoice === 'kill') {
-          hs.nightActions.mafiaTargets = msg.targets;
-          if (msg.targets.length > 0) {
-            pushGhostFeed(`الجاسوس شارك في استهداف: ${targetNames(msg.targets)}`);
-          }
-        } else if (msg.spyChoice === 'spy' && msg.targets[0]) {
-          hs.nightActions.spyTargetId = msg.targets[0];
-          const target = hs.players.find((p) => p.id === msg.targets[0]);
+          hs.nightActions.mafiaTargets = safeTargets.slice(0, hs.settings.killsPerNight);
+          pushGhostFeed(`الجاسوس شارك في استهداف: ${targetNames(hs.nightActions.mafiaTargets)}`);
+        } else if (msg.spyChoice === 'spy') {
+          hs.nightActions.spyTargetId = safeTargets[0];
+          const target = hs.players.find((p) => p.id === safeTargets[0]);
           if (target) {
             const info = inspectPlayerForSpy(target);
             pushGhostFeed(`الجاسوس فحص ${target.name} ← (${info.roleName})`);
@@ -785,18 +826,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           }
         }
       } else if (msg.step === 'doctor') {
-        hs.nightActions.doctorTargetId = msg.targets[0];
-        if (msg.targets[0]) {
-          pushGhostFeed(`الطبيب حمى: ${targetNames([msg.targets[0]])}`);
-        }
+        hs.nightActions.doctorTargetId = safeTargets[0];
+        pushGhostFeed(`الطبيب حمى: ${targetNames([safeTargets[0]])}`);
       } else if (msg.step === 'bodyguard') {
-        hs.nightActions.bodyguardTargetId = msg.targets[0];
-        if (msg.targets[0]) {
-          pushGhostFeed(`الحارس راقب: ${targetNames([msg.targets[0]])}`);
-        }
-      } else if (msg.step === 'detective' && msg.targets[0]) {
-        hs.nightActions.detectiveTargetId = msg.targets[0];
-        const target = hs.players.find((p) => p.id === msg.targets[0]);
+        hs.nightActions.bodyguardTargetId = safeTargets[0];
+        pushGhostFeed(`الحارس راقب: ${targetNames([safeTargets[0]])}`);
+      } else if (msg.step === 'detective') {
+        hs.nightActions.detectiveTargetId = safeTargets[0];
+        const target = hs.players.find((p) => p.id === safeTargets[0]);
         if (target) {
           const silenced = hs.nightActions.silencerTargetId === actor.id;
           const fb = silenced
@@ -825,9 +862,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             hostCtrlRef.current?.sendTo(peer.peerId, { type: 'private_feedback', ...fb });
           }
         }
-      } else if (msg.step === 'gambler' && msg.targets[0]) {
-        actor.gamblerTargetId = msg.targets[0];
-        pushGhostFeed(`المراهن راهن على: ${targetNames([msg.targets[0]])}`);
+      } else if (msg.step === 'gambler') {
+        actor.gamblerTargetId = safeTargets[0];
+        pushGhostFeed(`المراهن راهن على: ${targetNames([safeTargets[0]])}`);
       }
 
       const resolver = hs.nightStepDoneResolver;
@@ -907,6 +944,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         setConnecting(false);
         const hs = hostStateRef.current;
         hs.roomCode = code;
+        hs.nextPlayerSeq = 2;
         hs.stage = 'lobby';
         hs.peers = [{ peerId: 'HOST', playerId: 'p_1', name: cleanName, connected: true }];
         setMyPlayerId('p_1');
@@ -961,22 +999,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             // Resend private role & ghost data so the player resumes seamlessly (alive or ghost)
             const playerObj = hs.players.find((p) => p.id === match.playerId);
             if (playerObj) {
-              const mates = getMafiaTeammates(hs.players, playerObj.id).map((m) => ({
-                id: m.id,
-                name: m.name,
-                role: m.role,
-              }));
-              const partner = getLoverPartner(hs.players, playerObj.id);
-              ctrl.sendTo(peerId, {
-                type: 'private_role',
-                payload: {
-                  role: playerObj.role,
-                  teammates: mates,
-                  loverPartner: partner
-                    ? { id: partner.id, name: partner.name }
-                    : undefined,
-                },
-              });
+              const payload = buildPrivateRoleForPlayer(hs.players, playerObj.id);
+              if (payload) {
+                ctrl.sendTo(peerId, {
+                  type: 'private_role',
+                  payload,
+                });
+              }
               if (!playerObj.alive && hs.unlockedGhostIds.has(playerObj.id)) {
                 sendGhostRevealToPlayer(playerObj.id);
               }
@@ -990,7 +1019,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             return;
           }
           const existing = hs.peers.find((p) => p.peerId === peerId);
-          const assignedId = existing?.playerId ?? `p_${hs.peers.length + 1}`;
+          const assignedId = existing?.playerId ?? `p_${hs.nextPlayerSeq++}`;
           if (!existing) {
             hs.peers.push({
               peerId,
@@ -1421,19 +1450,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     hs.readyPlayerIds = new Set();
     hs.stage = 'role_reveal';
 
-    // Deliver each player's secret role privately
+    // Deliver each player's secret role privately (strictly scoped by unique playerId)
     for (const p of players) {
-      const mates = getMafiaTeammates(players, p.id).map((m) => ({
-        id: m.id,
-        name: m.name,
-        role: m.role,
-      }));
-      const partner = getLoverPartner(players, p.id);
-      const payload: PrivateRolePayload = {
-        role: p.role,
-        teammates: mates,
-        loverPartner: partner ? { id: partner.id, name: partner.name } : undefined,
-      };
+      const payload = buildPrivateRoleForPlayer(players, p.id);
+      if (!payload) continue;
       const peer = hs.peers.find((x) => x.playerId === p.id);
       if (peer?.peerId === 'HOST') {
         setPrivateRole(payload);
@@ -1530,14 +1550,19 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     runAutomatedNightSequence();
   };
 
-  // Reset local selections when stage or night step changes
+  // Reset local selections and double-tap locks when stage, round, or night step changes
   const activeStepKey = `${snapshot?.round}-${snapshot?.activeNightStep}`;
   useEffect(() => {
     setNightTargets([]);
     setSpyChoice(null);
     setSubmittedNightStep(null);
+    setNightSubmitting(false);
     setVoteSelection(null);
+    setVoteSubmitting(false);
     setHunterSelection(null);
+    if (snapshot?.stage !== 'night') {
+      setPrivateFeedback(null);
+    }
   }, [snapshot?.stage, activeStepKey]);
 
   const isHost = entryMode === 'host';
@@ -1746,6 +1771,50 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       />
     );
   }
+
+  if (privacyShieldOpen) {
+    return (
+      <div
+        className="screen"
+        style={{
+          minHeight: '100dvh',
+          justifyContent: 'center',
+          alignItems: 'center',
+          textAlign: 'center',
+          padding: 24,
+        }}
+      >
+        <div className="surface-card stack-md" style={{ width: '100%', maxWidth: 360, alignItems: 'center', padding: 28 }}>
+          <div className="role-crest-box" style={{ width: 64, height: 64 }}>
+            <EyeIcon size={28} />
+          </div>
+          <h2 className="heading-lg">الشاشة مخفية للخصوصية</h2>
+          <p className="text-secondary" style={{ margin: 0 }}>
+            دورك السري محمي من أنظار الجالسين بجانبك. اضغط أدناه عند الحاجة للإظهار.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={() => setPrivacyShieldOpen(false)}
+          >
+            إظهار شاشتي
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const quickHideBtn = myPublic?.alive ? (
+    <button
+      type="button"
+      className="icon-btn"
+      onClick={() => setPrivacyShieldOpen(true)}
+      aria-label="إخفاء الدور للخصوصية"
+      title="إخفاء الشاشة للخصوصية"
+    >
+      <EyeIcon size={18} />
+    </button>
+  ) : null;
 
   const lastWillModalNode = lastWillOpen ? (
     <div
@@ -2204,7 +2273,28 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
                 {/* Special Roles Grid */}
                 <div className="stack-xs">
-                  <span className="section-label">الأدوار الخاصة</span>
+                  <div className="row-between">
+                    <span className="section-label">الأدوار الخاصة</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ minHeight: 32, paddingInline: 10, fontSize: 12 }}
+                      onClick={() => {
+                        const hs = hostStateRef.current;
+                        const effectiveCount = Math.max(4, hs.peers.length);
+                        hs.settings = computeAutoBalancedSettings({
+                          ...hs.settings,
+                          playerCount: effectiveCount,
+                        });
+                        setLobbyDisabledHint(
+                          `تم ضبط تشكيلة متوازنة تلقائياً لـ ${effectiveCount} لاعبين`
+                        );
+                        broadcastState();
+                      }}
+                    >
+                      توزيع متوازن تلقائياً
+                    </button>
+                  </div>
                   {lobbyDisabledHint && (
                     <div className="surface-card brass-tint" style={{ padding: '8px 12px', fontSize: 12 }}>
                       {lobbyDisabledHint}
@@ -2618,6 +2708,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               جاهز: {snapshot.readyPlayerIds.length} من {snapshot.players.length}
             </span>
           }
+          endSlot={quickHideBtn}
           onExit={() => setConfirmLeaveOpen(true)}
         />
         <main className="screen" style={{ paddingTop: 16 }}>
@@ -2661,11 +2752,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   /* 4. Night Phase (Auto Gulf Voice Narrator + Private Action on Active Player's Phone) */
   if (snapshot.stage === 'night' && privateRole && myPublic) {
     const step = snapshot.activeNightStep;
+    const roleMatchesPlayer =
+      !privateRole.playerId || privateRole.playerId === myPublic.id;
     const isMyTurn =
-      myPublic.alive &&
-      step !== null &&
-      ((step === 'mafia' && (privateRole.role === 'mafia' || privateRole.role === 'godfather')) ||
-        step === privateRole.role) &&
+      roleMatchesPlayer &&
+      canPlayerPerformNightStep({ alive: myPublic.alive, role: privateRole.role }, step) &&
       submittedNightStep !== activeStepKey;
 
     const alivePublic = snapshot.players.filter((p) => p.alive);
@@ -2677,10 +2768,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         <TopBar
           startSlot={<span className="text-secondary tabular">الليلة {snapshot.round}</span>}
           endSlot={
-            <span className="phase-badge night">
-              <MoonIcon size={15} />
-              <span>مرحلة الليل</span>
-            </span>
+            <div className="row-center" style={{ gap: 6 }}>
+              {quickHideBtn}
+              <span className="phase-badge night">
+                <MoonIcon size={15} />
+                <span>مرحلة الليل</span>
+              </span>
+            </div>
           }
           onExit={requestLeaveRoom}
         />
@@ -2864,18 +2958,24 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     <button
                       type="button"
                       className="btn btn-primary btn-full"
-                      disabled={nightTargets.length === 0}
+                      disabled={nightTargets.length === 0 || nightSubmitting}
                       onClick={() => {
+                        if (nightSubmitting || nightTargets.length === 0 || !step) return;
+                        setNightSubmitting(true);
                         setSubmittedNightStep(activeStepKey);
+                        const finalTargets =
+                          step === 'mafia' && maxKills === 2
+                            ? nightTargets.slice(0, 2)
+                            : nightTargets.slice(0, 1);
                         sendAction({
                           type: 'night_action',
                           step,
-                          targets: nightTargets,
+                          targets: finalTargets,
                           spyChoice: spyChoice ?? undefined,
                         });
                       }}
                     >
-                      تأكيد الاختيار
+                      {nightSubmitting ? 'جاري التأكيد…' : 'تأكيد الاختيار'}
                     </button>
                   </div>
                 </>
@@ -2977,10 +3077,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         <TopBar
           startSlot={<span className="text-secondary tabular">الجولة {snapshot.round}</span>}
           endSlot={
-            <span className="phase-badge">
-              <SunIcon size={15} />
-              <span>مرحلة النقاش</span>
-            </span>
+            <div className="row-center" style={{ gap: 6 }}>
+              {quickHideBtn}
+              <span className="phase-badge">
+                <SunIcon size={15} />
+                <span>مرحلة النقاش</span>
+              </span>
+            </div>
           }
           onExit={requestLeaveRoom}
         />
@@ -3169,6 +3272,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               {snapshot.votedPlayerIds.length} من {aliveList.length}
             </span>
           }
+          endSlot={quickHideBtn}
           onExit={() => setConfirmLeaveOpen(true)}
         />
         {connectionBannerNode}
@@ -3264,15 +3368,17 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-full"
-                  disabled={voteSelection === null}
-                  onClick={() =>
+                  disabled={voteSelection === null || voteSubmitting}
+                  onClick={() => {
+                    if (voteSubmitting || voteSelection === null) return;
+                    setVoteSubmitting(true);
                     sendAction({
                       type: 'cast_vote',
                       targetId: voteSelection === 'skip' ? null : voteSelection,
-                    })
-                  }
+                    });
+                  }}
                 >
-                  تأكيد الصوت
+                  {voteSubmitting ? 'جاري التسجيل…' : 'تأكيد الصوت'}
                 </button>
               </div>
             </>

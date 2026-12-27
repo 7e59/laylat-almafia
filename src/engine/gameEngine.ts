@@ -284,6 +284,44 @@ export function countRoleSlots(settings: GameSettings): {
   };
 }
 
+/**
+ * Computes a smart, balanced role distribution (mafiaCount, killsPerNight, specialRoles)
+ * tailored to the current playerCount, while keeping the user's house rules intact.
+ */
+export function computeAutoBalancedSettings(current: GameSettings): GameSettings {
+  const n = Math.max(
+    APP_CONFIG.minPlayers,
+    Math.min(APP_CONFIG.maxPlayers, Math.floor(current.playerCount))
+  );
+
+  const roles: Record<SpecialRoleId, boolean> = {
+    doctor: true,
+    detective: n >= 5,
+    bodyguard: n >= 8,
+    hunter: n >= 6,
+    mayor: n >= 10,
+    lovers: false,
+    godfather: n >= 7,
+    spy: n >= 9,
+    silencer: false,
+    muter: n >= 11,
+    jester: n >= 10,
+    gambler: false,
+    serial_killer: n >= 13,
+  };
+
+  const mafiaCount = n <= 5 ? 1 : n <= 9 ? 2 : 3;
+  const killsPerNight: 1 | 2 = n >= 12 ? 2 : 1;
+
+  return sanitizeSettings({
+    ...current,
+    playerCount: n,
+    mafiaCount,
+    killsPerNight,
+    specialRoles: roles,
+  });
+}
+
 export function buildRoleDeck(settings: GameSettings): RoleId[] {
   const clean = sanitizeSettings(settings);
   const deck: RoleId[] = [];
@@ -395,6 +433,117 @@ export function getLoverPartner(
   const me = players.find((p) => p.id === playerId);
   if (!me || !me.loverPartnerId) return null;
   return players.find((p) => p.id === me.loverPartnerId) ?? null;
+}
+
+export type NightStepKey =
+  | 'mafia'
+  | 'silencer'
+  | 'muter'
+  | 'spy'
+  | 'serial_killer'
+  | 'doctor'
+  | 'bodyguard'
+  | 'detective'
+  | 'gambler';
+
+/** Strict role ownership check for a given night step. */
+export function canPlayerPerformNightStep(
+  player: Pick<Player, 'alive' | 'role'> | undefined,
+  step: NightStepKey | null
+): boolean {
+  if (!player || !player.alive || !step) return false;
+  if (step === 'mafia') {
+    return player.role === 'mafia' || player.role === 'godfather';
+  }
+  return player.role === step;
+}
+
+/**
+ * Enforces single-target limits for all single-target roles (especially muter/silencer),
+ * deduplicates IDs, and blocks invalid self/consecutive targets.
+ */
+export function sanitizeNightActionTargets(params: {
+  step: NightStepKey;
+  rawTargets: string[];
+  actorId: string;
+  maxKills: number;
+  allowDoctorSelfSave: boolean;
+  lastDoctorTargetId: string | null;
+  preventConsecutiveDoctorSave: boolean;
+  lastMutedTargetId: string | null;
+  alivePlayerIds: Set<string>;
+}): string[] {
+  const {
+    step,
+    rawTargets,
+    actorId,
+    maxKills,
+    allowDoctorSelfSave,
+    lastDoctorTargetId,
+    preventConsecutiveDoctorSave,
+    lastMutedTargetId,
+    alivePlayerIds,
+  } = params;
+
+  const uniqueValid = Array.from(new Set(rawTargets)).filter((id) => {
+    if (!alivePlayerIds.has(id)) return false;
+    if (step === 'doctor') {
+      if (!allowDoctorSelfSave && id === actorId) return false;
+      if (preventConsecutiveDoctorSave && lastDoctorTargetId === id) return false;
+      return true;
+    }
+    if (id === actorId) return false;
+    if (step === 'muter' && lastMutedTargetId === id) return false;
+    return true;
+  });
+
+  const limit = step === 'mafia' ? Math.max(1, maxKills) : 1;
+  return uniqueValid.slice(0, limit);
+}
+
+/**
+ * Builds a strictly scoped private role payload for a single player.
+ * Non-Mafia players NEVER receive any Mafia/Spy teammates.
+ */
+export function buildPrivateRoleForPlayer(
+  players: Player[],
+  playerId: string
+): {
+  playerId: string;
+  role: RoleId;
+  teammates: { id: string; name: string; role: RoleId }[];
+  loverPartner?: { id: string; name: string };
+} | null {
+  const me = players.find((p) => p.id === playerId);
+  if (!me) return null;
+  const teammates = isMafiaTeam(me.role)
+    ? getMafiaTeammates(players, me.id).map((m) => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+      }))
+    : [];
+  const partner = getLoverPartner(players, me.id);
+  return {
+    playerId: me.id,
+    role: me.role,
+    teammates,
+    loverPartner: partner ? { id: partner.id, name: partner.name } : undefined,
+  };
+}
+
+/**
+ * Determines whether a player's role may be included in public snapshots.
+ * Living players (including Spy) NEVER have their role exposed publicly.
+ */
+export function getPublicRevealedRole(
+  player: Pick<Player, 'alive' | 'role'>,
+  isGameOver: boolean,
+  revealEliminatedRole: boolean
+): RoleId | undefined {
+  if (isGameOver) return player.role;
+  if (!player.alive && revealEliminatedRole) return player.role;
+  return undefined;
 }
 
 export function inspectPlayerForDetective(target: Player): {

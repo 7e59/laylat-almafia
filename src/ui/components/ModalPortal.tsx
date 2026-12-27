@@ -4,6 +4,15 @@ import { createPortal } from 'react-dom';
 let openModalCount = 0;
 let prevHtmlOverflow = '';
 let prevBodyOverflow = '';
+const modalCloseStack: Array<() => void> = [];
+
+/** Closes the topmost open ModalPortal (used by Android hardware Back button). */
+export function closeTopmostModal(): boolean {
+  if (modalCloseStack.length === 0) return false;
+  const topClose = modalCloseStack[modalCloseStack.length - 1];
+  topClose();
+  return true;
+}
 
 function lockBodyScroll() {
   if (typeof document === 'undefined') return;
@@ -43,10 +52,13 @@ export const ModalPortal: React.FC<ModalPortalProps> = ({
   useEffect(() => {
     if (!open) return;
     lockBodyScroll();
+    modalCloseStack.push(onClose);
     return () => {
+      const idx = modalCloseStack.lastIndexOf(onClose);
+      if (idx >= 0) modalCloseStack.splice(idx, 1);
       unlockBodyScroll();
     };
-  }, [open]);
+  }, [open, onClose]);
 
   if (!open || typeof document === 'undefined') return null;
 

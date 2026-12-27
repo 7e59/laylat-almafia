@@ -232,6 +232,15 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     isAlert?: boolean;
   } | null>(null);
 
+  // Strict per-player state reset so multi-target selections never leak to single-target roles (e.g. Muter)
+  useEffect(() => {
+    setUnlocked(false);
+    setSelectedTargets([]);
+    setSingleTarget(null);
+    setSpyMode(null);
+    setRevealedInfo(null);
+  }, [currentAliveIndex, round]);
+
   /* Moderator & Voice Auto Mode Renderer */
   if (settings.nightMode === 'moderator' || settings.nightMode === 'voice_auto') {
     const step = moderatorSteps[modStepIdx];
