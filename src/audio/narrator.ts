@@ -1,3 +1,4 @@
+import { APP_CONFIG } from '../config/app';
 import { isSoundMuted } from './soundEngine';
 
 export type NarratorClipId =
@@ -54,10 +55,11 @@ function getSharedAudio(): HTMLAudioElement | null {
 }
 
 function getClipUrl(clipId: NarratorClipId): string {
+  const rel = `audio/gulf/${clipId}.mp3?v=${APP_CONFIG.version}`;
   try {
-    return new URL(`audio/gulf/${clipId}.mp3`, window.location.href).href;
+    return new URL(rel, window.location.href).href;
   } catch {
-    return `./audio/gulf/${clipId}.mp3`;
+    return `./${rel}`;
   }
 }
 
@@ -137,20 +139,7 @@ export function playNarratorClip(clipId: NarratorClipId): Promise<void> {
 
     const onEnded = () => finish();
     const onError = () => {
-      // Fallback to browser SpeechSynthesis only if MP3 failed to load
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          const utter = new SpeechSynthesisUtterance(NARRATOR_CAPTIONS[clipId]);
-          utter.lang = 'ar-AE';
-          utter.rate = 0.95;
-          utter.onend = () => finish();
-          utter.onerror = () => finish();
-          window.speechSynthesis.speak(utter);
-          return;
-        } catch {
-          // ignore
-        }
-      }
+      // Never fall back to robotic browser SpeechSynthesis; finish cleanly
       finish();
     };
 
