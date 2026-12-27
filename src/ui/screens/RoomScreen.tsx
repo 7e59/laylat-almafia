@@ -10,11 +10,14 @@ import {
 import { playAlert, playConfirm, playMorning, playVictory } from '../../audio/soundEngine';
 import {
   assignPlayers,
+  countRoleSlots,
   createDefaultSettings,
   createEmptyNightActions,
   getAlivePlayers,
   getLoverPartner,
   getMafiaTeammates,
+  getMaxMafiaForPlayers,
+  getRoleSeatCost,
   inspectPlayerForDetective,
   inspectPlayerForSpy,
   resolveDayVotes,
@@ -22,12 +25,14 @@ import {
   resolveNightPhase,
   sanitizeSettings,
 } from '../../engine/gameEngine';
-import { ROLES } from '../../engine/roles';
+import { isMafiaTeam, ROLES, SPECIAL_ROLE_ORDER } from '../../engine/roles';
 import type {
   GameSettings,
   NightActionState,
   Player,
+  RoleId,
   RoundLog,
+  SpecialRoleId,
   SpyNightChoice,
   VoteRecord,
 } from '../../engine/types';
@@ -46,12 +51,16 @@ import type {
   RoomPublicSnapshot,
 } from '../../network/roomProtocol';
 import { PeekCard } from '../components/PeekCard';
+import { RoleModal } from '../components/RoleModal';
 import { TopBar } from '../components/TopBar';
 import {
   BallotIcon,
   CheckIcon,
+  ChevronDownIcon,
+  InfoIcon,
   MoonIcon,
   RoleCrest,
+  SettingsIcon,
   SkullIcon,
   SunIcon,
   SunriseIcon,
@@ -168,6 +177,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [submittedNightStep, setSubmittedNightStep] = useState<string | null>(null);
   const [voteSelection, setVoteSelection] = useState<string | 'skip' | null>(null);
   const [hunterSelection, setHunterSelection] = useState<string | null>(null);
+  const [lobbySettingsOpen, setLobbySettingsOpen] = useState(false);
+  const [infoRole, setInfoRole] = useState<RoleId | null>(null);
 
   // Controllers & Host authoritative refs
   const hostCtrlRef = useRef<HostRoomController | null>(null);
@@ -781,6 +792,39 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
   };
 
+  const handleHostUpdateSettings = (patch: Partial<GameSettings>) => {
+    const hs = hostStateRef.current;
+    const effectiveCount = Math.max(4, hs.peers.length);
+    hs.settings = sanitizeSettings({
+      ...hs.settings,
+      ...patch,
+      playerCount: effectiveCount,
+    });
+    broadcastState();
+  };
+
+  const handleHostToggleRole = (roleId: SpecialRoleId) => {
+    const hs = hostStateRef.current;
+    const effectiveCount = Math.max(4, hs.peers.length);
+    const current = sanitizeSettings({ ...hs.settings, playerCount: effectiveCount });
+    const currentlyOn = current.specialRoles[roleId];
+    if (!currentlyOn) {
+      const slots = countRoleSlots(current);
+      const mafiaRole = isMafiaTeam(roleId);
+      const cost = getRoleSeatCost(roleId);
+      if (mafiaRole && slots.mafiaSpecials >= current.mafiaCount) return;
+      if (!mafiaRole && slots.citizensRemaining < cost) return;
+    }
+    hs.settings = sanitizeSettings({
+      ...current,
+      specialRoles: {
+        ...current.specialRoles,
+        [roleId]: !currentlyOn,
+      },
+    });
+    broadcastState();
+  };
+
   const handleHostStartMatch = () => {
     unlockNarratorAudio();
     const hs = hostStateRef.current;
@@ -1070,6 +1114,17 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   /* 2. Lobby */
   if (snapshot.stage === 'lobby') {
     const canStart = snapshot.players.length >= 4;
+    const effectiveCount = Math.max(4, snapshot.players.length);
+    const lobbySettings = sanitizeSettings({
+      ...snapshot.settings,
+      playerCount: effectiveCount,
+    });
+    const maxMafia = getMaxMafiaForPlayers(effectiveCount);
+    const slots = countRoleSlots(lobbySettings);
+    const activeSpecialNames = SPECIAL_ROLE_ORDER.filter(
+      (r) => lobbySettings.specialRoles[r]
+    ).map((r) => ROLES[r].name);
+
     return (
       <>
         <TopBar
@@ -1139,6 +1194,208 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             </div>
           )}
 
+          {/* Room Settings & Roles Panel */}
+          <section className="surface-card stack-sm">
+            <button
+              type="button"
+              className="row-between"
+              style={{ width: '100%' }}
+              onClick={() => isHost && setLobbySettingsOpen((o) => !o)}
+              disabled={!isHost}
+            >
+              <div className="row-center">
+                <SettingsIcon size={17} />
+                <div className="stack-xs" style={{ gap: 2, textAlign: 'start' }}>
+                  <span style={{ fontWeight: 600, fontSize: 15 }}>
+                    إعدادات الجولة والأدوار
+                  </span>
+                  <span className="text-muted">
+                    مافيا: {lobbySettings.mafiaCount} • قتل/ليلة: {lobbySettings.killsPerNight} •{' '}
+                    {activeSpecialNames.length > 0
+                      ? activeSpecialNames.join('، ')
+                      : 'بدون أدوار خاصة'}
+                  </span>
+                </div>
+              </div>
+              {isHost && (
+                <ChevronDownIcon
+                  size={16}
+                  className={lobbySettingsOpen ? 'rotated' : undefined}
+                />
+              )}
+            </button>
+
+            {isHost && lobbySettingsOpen && (
+              <div className="stack-md" style={{ paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                {/* Mafia Count */}
+                <div className="stack-xs">
+                  <div className="row-between">
+                    <span className="section-label">عدد المافيا</span>
+                    <span className="text-muted tabular">
+                      المواطنون المتبقون: {slots.citizensRemaining}
+                    </span>
+                  </div>
+                  <div className="segment-row">
+                    {[1, 2, 3].map((count) => (
+                      <button
+                        key={count}
+                        type="button"
+                        disabled={count > maxMafia}
+                        className={`segment-btn ${
+                          lobbySettings.mafiaCount === count ? 'active' : ''
+                        }`}
+                        onClick={() => handleHostUpdateSettings({ mafiaCount: count })}
+                      >
+                        {count}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Kills per night */}
+                <div className="stack-xs">
+                  <span className="section-label">عدد القتل في الليلة</span>
+                  <div className="segment-row">
+                    {([1, 2] as const).map((kills) => {
+                      const disabled =
+                        kills === 2 &&
+                        (lobbySettings.mafiaCount < 2 || effectiveCount < 7);
+                      return (
+                        <button
+                          key={kills}
+                          type="button"
+                          disabled={disabled}
+                          className={`segment-btn ${
+                            lobbySettings.killsPerNight === kills ? 'active' : ''
+                          }`}
+                          onClick={() =>
+                            handleHostUpdateSettings({ killsPerNight: kills })
+                          }
+                        >
+                          {kills}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Special Roles Grid */}
+                <div className="stack-xs">
+                  <span className="section-label">الأدوار الخاصة</span>
+                  <div className="roles-grid">
+                    {SPECIAL_ROLE_ORDER.map((roleId) => {
+                      const role = ROLES[roleId];
+                      const isOn = lobbySettings.specialRoles[roleId];
+                      const mafiaRole = isMafiaTeam(roleId);
+                      const cost = getRoleSeatCost(roleId);
+                      const disabled =
+                        !isOn &&
+                        ((mafiaRole &&
+                          slots.mafiaSpecials >= lobbySettings.mafiaCount) ||
+                          (!mafiaRole && slots.citizensRemaining < cost));
+
+                      return (
+                        <div
+                          key={roleId}
+                          className={`role-card ${isOn ? 'active' : ''}`}
+                          style={disabled ? { opacity: 0.45 } : undefined}
+                        >
+                          <button
+                            type="button"
+                            className="role-card-info"
+                            onClick={() => setInfoRole(roleId)}
+                            aria-label={`شرح دور ${role.name}`}
+                          >
+                            <InfoIcon size={15} />
+                          </button>
+                          <div className="role-crest-box" style={{ width: 42, height: 42 }}>
+                            <RoleCrest role={roleId} size={20} />
+                          </div>
+                          <h3 className="role-card-name" style={{ fontSize: 15 }}>
+                            {role.name}
+                          </h3>
+                          <p className="role-card-desc" style={{ minHeight: 34, fontSize: 12 }}>
+                            {role.shortDesc}
+                          </p>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isOn}
+                            disabled={disabled}
+                            className={`switch ${isOn ? 'checked' : ''}`}
+                            onClick={() => handleHostToggleRole(roleId)}
+                          >
+                            <span className="switch-thumb" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Rules */}
+                <div className="stack-xs">
+                  <span className="section-label">قواعد الجولة</span>
+                  <div className="rule-row" style={{ padding: 12 }}>
+                    <span style={{ fontSize: 14 }}>كشف دور المُقصى</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={lobbySettings.revealEliminatedRole}
+                      className={`switch ${
+                        lobbySettings.revealEliminatedRole ? 'checked' : ''
+                      }`}
+                      onClick={() =>
+                        handleHostUpdateSettings({
+                          revealEliminatedRole: !lobbySettings.revealEliminatedRole,
+                        })
+                      }
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="rule-row" style={{ padding: 12 }}>
+                    <span style={{ fontSize: 14 }}>إظهار تفاصيل التصويت</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={lobbySettings.showVotes}
+                      className={`switch ${lobbySettings.showVotes ? 'checked' : ''}`}
+                      onClick={() =>
+                        handleHostUpdateSettings({
+                          showVotes: !lobbySettings.showVotes,
+                        })
+                      }
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="rule-row" style={{ padding: 12 }}>
+                    <span style={{ fontSize: 14 }}>منع تكرار حماية الطبيب</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={lobbySettings.preventConsecutiveDoctorSave}
+                      className={`switch ${
+                        lobbySettings.preventConsecutiveDoctorSave ? 'checked' : ''
+                      }`}
+                      onClick={() =>
+                        handleHostUpdateSettings({
+                          preventConsecutiveDoctorSave:
+                            !lobbySettings.preventConsecutiveDoctorSave,
+                        })
+                      }
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
           <section className="stack-xs">
             <div className="row-between">
               <h2 className="section-label">اللاعبون المنضمون</h2>
@@ -1175,6 +1432,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             )}
           </div>
         </main>
+        <RoleModal roleId={infoRole} onClose={() => setInfoRole(null)} />
       </>
     );
   }
