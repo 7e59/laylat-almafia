@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { playNarratorClip, unlockNarratorAudio } from '../../audio/narrator';
 import { APP_CONFIG } from '../../config/app';
 import {
   countRoleSlots,
@@ -283,7 +284,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 type="button"
                 className={`segment-btn ${settings.nightMode === 'voice_auto' ? 'active' : ''}`}
                 style={{ fontSize: 12 }}
-                onClick={() => update({ nightMode: 'voice_auto' })}
+                onClick={() => {
+                  unlockNarratorAudio();
+                  update({ nightMode: 'voice_auto' });
+                }}
               >
                 راوي صوتي خليجي
               </button>
@@ -303,6 +307,19 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 ? 'شخص واحد يقرأ نصوص الليل ويسجل اختيارات الأدوار النشطة بسرعة دون تمرير الجهاز'
                 : 'يمرّر الجهاز على جميع اللاعبين الأحياء بسرية تامة دون الحاجة إلى راوٍ'}
             </span>
+            {settings.nightMode === 'voice_auto' && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-full"
+                style={{ minHeight: 38, fontSize: 13 }}
+                onClick={() => {
+                  unlockNarratorAudio();
+                  playNarratorClip('night_start');
+                }}
+              >
+                تجربة صوت الراوي الخليجي الآن
+              </button>
+            )}
           </div>
 
           <div className="surface-card stack-sm">

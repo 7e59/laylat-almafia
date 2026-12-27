@@ -1,7 +1,7 @@
 export const APP_CONFIG = {
   name: 'ليلة المافيا',
   subtitle: 'لعبة استنتاج جماعية على جهاز واحد',
-  version: '2.0.2',
+  version: '2.0.3',
   minPlayers: 4,
   quickMaxPlayers: 12,
   maxPlayers: 20,

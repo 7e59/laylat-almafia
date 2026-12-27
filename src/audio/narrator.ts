@@ -37,13 +37,69 @@ export const NARRATOR_CAPTIONS: Record<NarratorClipId, string> = {
   morning_wake: 'أصبحنا… الكل يفتح عينه الحين وخلّونا نشوف شو صار بالليل',
 };
 
-let activeAudio: HTMLAudioElement | null = null;
+// Single reusable HTMLAudioElement so unlocking once on a user tap allows
+// subsequent async playback on iOS Safari and Android WebView.
+let sharedAudio: HTMLAudioElement | null = null;
+let currentCleanup: (() => void) | null = null;
+let unlocked = false;
+
+function getSharedAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined') return null;
+  if (!sharedAudio) {
+    sharedAudio = new Audio();
+    sharedAudio.preload = 'auto';
+    sharedAudio.setAttribute('playsinline', 'true');
+  }
+  return sharedAudio;
+}
+
+function getClipUrl(clipId: NarratorClipId): string {
+  try {
+    return new URL(`audio/gulf/${clipId}.mp3`, window.location.href).href;
+  } catch {
+    return `./audio/gulf/${clipId}.mp3`;
+  }
+}
+
+/**
+ * Must be called inside a user click/tap handler (e.g. "Start Game" or "Test Voice")
+ * to unlock audio playback on iOS Safari and mobile browsers.
+ */
+export function unlockNarratorAudio(): void {
+  if (unlocked) return;
+  const audio = getSharedAudio();
+  if (!audio) return;
+  try {
+    audio.muted = true;
+    audio.src = getClipUrl('night_start');
+    const p = audio.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.muted = false;
+        unlocked = true;
+      }).catch(() => {
+        audio.muted = false;
+      });
+    } else {
+      audio.pause();
+      audio.muted = false;
+      unlocked = true;
+    }
+  } catch {
+    audio.muted = false;
+  }
+}
 
 export function stopNarrator(): void {
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
-    activeAudio = null;
+  if (currentCleanup) {
+    currentCleanup();
+    currentCleanup = null;
+  }
+  if (sharedAudio) {
+    sharedAudio.pause();
+    sharedAudio.currentTime = 0;
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
@@ -55,7 +111,7 @@ export function stopNarrator(): void {
 }
 
 /**
- * Plays a bundled Gulf Arabic MP3 voice clip offline, with fallback to browser TTS.
+ * Plays a bundled Gulf Arabic MP3 voice clip offline using the unlocked shared Audio element.
  */
 export function playNarratorClip(clipId: NarratorClipId): Promise<void> {
   stopNarrator();
@@ -63,45 +119,55 @@ export function playNarratorClip(clipId: NarratorClipId): Promise<void> {
     return Promise.resolve();
   }
 
-  return new Promise((resolve) => {
-    const audio = new Audio(`./audio/gulf/${clipId}.mp3`);
-    activeAudio = audio;
+  const audio = getSharedAudio();
+  if (!audio) return Promise.resolve();
 
+  return new Promise((resolve) => {
+    let settled = false;
     const finish = () => {
-      if (activeAudio === audio) {
-        activeAudio = null;
+      if (settled) return;
+      settled = true;
+      audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('error', onError);
+      if (currentCleanup === finish) {
+        currentCleanup = null;
       }
       resolve();
     };
 
-    audio.addEventListener('ended', finish, { once: true });
-    audio.addEventListener(
-      'error',
-      () => {
-        if (activeAudio === audio) {
-          activeAudio = null;
+    const onEnded = () => finish();
+    const onError = () => {
+      // Fallback to browser SpeechSynthesis only if MP3 failed to load
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          const utter = new SpeechSynthesisUtterance(NARRATOR_CAPTIONS[clipId]);
+          utter.lang = 'ar-AE';
+          utter.rate = 0.95;
+          utter.onend = () => finish();
+          utter.onerror = () => finish();
+          window.speechSynthesis.speak(utter);
+          return;
+        } catch {
+          // ignore
         }
-        // Fallback to Web Speech API if clip unavailable
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          try {
-            const utter = new SpeechSynthesisUtterance(NARRATOR_CAPTIONS[clipId]);
-            utter.lang = 'ar-AE';
-            utter.rate = 0.95;
-            utter.onend = () => resolve();
-            utter.onerror = () => resolve();
-            window.speechSynthesis.speak(utter);
-            return;
-          } catch {
-            // ignore
-          }
-        }
-        resolve();
-      },
-      { once: true }
-    );
-
-    audio.play().catch(() => {
+      }
       finish();
-    });
+    };
+
+    currentCleanup = finish;
+    audio.addEventListener('ended', onEnded);
+    audio.addEventListener('error', onError);
+
+    audio.muted = false;
+    audio.volume = 1;
+    audio.src = getClipUrl(clipId);
+    audio.load();
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        onError();
+      });
+    }
   });
 }

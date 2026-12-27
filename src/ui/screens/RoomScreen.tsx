@@ -4,6 +4,7 @@ import {
   NARRATOR_CAPTIONS,
   playNarratorClip,
   stopNarrator,
+  unlockNarratorAudio,
   type NarratorClipId,
 } from '../../audio/narrator';
 import { playAlert, playConfirm, playMorning, playVictory } from '../../audio/soundEngine';
@@ -569,6 +570,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   };
 
   const handleStartHost = () => {
+    unlockNarratorAudio();
     const cleanName = myName.trim() || 'المضيف';
     setErrorMsg(null);
     setConnecting(true);
@@ -780,6 +782,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   };
 
   const handleHostStartMatch = () => {
+    unlockNarratorAudio();
     const hs = hostStateRef.current;
     if (hs.peers.length < 4) return;
 
@@ -1099,22 +1102,40 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           </div>
 
           {isHost && (
-            <div className="rule-row">
-              <div className="stack-xs" style={{ gap: 2 }}>
-                <span style={{ fontWeight: 500 }}>الراوي الصوتي الخليجي</span>
-                <span className="text-muted">
-                  ينادي الأدوار تلقائياً من سماعة جهاز المضيف
-                </span>
+            <div className="surface-card stack-xs">
+              <div className="row-between">
+                <div className="stack-xs" style={{ gap: 2 }}>
+                  <span style={{ fontWeight: 500 }}>الراوي الصوتي الخليجي</span>
+                  <span className="text-muted">
+                    ينادي الأدوار تلقائياً من سماعة جهاز المضيف
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={voiceEnabled}
+                  className={`switch ${voiceEnabled ? 'checked' : ''}`}
+                  onClick={() => {
+                    unlockNarratorAudio();
+                    setVoiceEnabled((v) => !v);
+                  }}
+                >
+                  <span className="switch-thumb" />
+                </button>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={voiceEnabled}
-                className={`switch ${voiceEnabled ? 'checked' : ''}`}
-                onClick={() => setVoiceEnabled((v) => !v)}
-              >
-                <span className="switch-thumb" />
-              </button>
+              {voiceEnabled && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-full"
+                  style={{ minHeight: 38, fontSize: 13 }}
+                  onClick={() => {
+                    unlockNarratorAudio();
+                    playNarratorClip('night_start');
+                  }}
+                >
+                  تجربة صوت الراوي الخليجي الآن
+                </button>
+              )}
             </div>
           )}
 

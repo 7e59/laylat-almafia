@@ -10,6 +10,11 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        WebView initialWebView = getBridge() != null ? getBridge().getWebView() : null;
+        if (initialWebView != null) {
+            initialWebView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        }
+
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {

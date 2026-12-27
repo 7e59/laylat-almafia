@@ -1,4 +1,5 @@
 import React from 'react';
+import { unlockNarratorAudio } from '../../audio/narrator';
 import type { Player } from '../../engine/types';
 import { SeatingRing } from '../components/SeatingRing';
 import { TopBar } from '../components/TopBar';
@@ -40,7 +41,10 @@ export const SeatingScreen: React.FC<SeatingScreenProps> = ({
           <button
             type="button"
             className="btn btn-primary btn-full"
-            onClick={onStart}
+            onClick={() => {
+              unlockNarratorAudio();
+              onStart();
+            }}
           >
             ابدأ توزيع الأدوار
           </button>
