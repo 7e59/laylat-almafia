@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { NarratorAudioEngine } from '../audio/NarratorAudioEngine';
 import { computeRoundAwards } from './awards';
 import { validateSavedGame } from '../storage/persistence';
 import {
   canConfirmModeratorInspect,
   runNightStepAudioTransition,
 } from '../ui/screens/NightPhaseScreen';
+import { canAdvanceRoleReveal } from '../ui/screens/RoleRevealScreen';
 import { shareOrDownloadRecapCard } from '../utils/recapCard';
 import {
   assignPlayers,
@@ -649,5 +651,40 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     });
     expect(abortResult).toBe('cancelled');
     expect(downloadCalledOnAbort).toBe(false);
+  });
+
+  it('زر التالي في كشف الأدوار يستجيب فور المعاينة، و playSequence يشغّل الفجر ثم الإخراس وبداية الليل ثم المافيا بالتتابع', async () => {
+    // (a) Role reveal Next button responds immediately once peeked
+    expect(canAdvanceRoleReveal(false)).toBe(false);
+    expect(canAdvanceRoleReveal(true)).toBe(true);
+
+    // (b) & (c) Sequential narrator queue plays clips in strict order without cutting off
+    const engine = new NarratorAudioEngine();
+    const played: string[] = [];
+    // Stub internal clip player to verify strict sequential execution
+    (engine as unknown as { playSingleClipUnchecked: (id: string) => Promise<boolean> }).playSingleClipUnchecked =
+      async (id: string) => {
+        played.push(`start:${id}`);
+        await new Promise((r) => setTimeout(r, 5));
+        played.push(`end:${id}`);
+        return true;
+      };
+
+    await engine.playSequence(['morning_wake', 'morning_muted'], 5);
+    expect(played).toEqual([
+      'start:morning_wake',
+      'end:morning_wake',
+      'start:morning_muted',
+      'end:morning_muted',
+    ]);
+
+    played.length = 0;
+    await engine.playSequence(['night_start', 'mafia_wake'], 5);
+    expect(played).toEqual([
+      'start:night_start',
+      'end:night_start',
+      'start:mafia_wake',
+      'end:mafia_wake',
+    ]);
   });
 });

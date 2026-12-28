@@ -158,9 +158,9 @@ export const App: React.FC = () => {
     }
   }, [game]);
 
-  // Stop any playing narrator clip and auto scroll-to-top on screen/phase transition
+  // Auto scroll-to-top on screen/phase transition (each screen cleans up its own narrator audio on unmount
+  // so we never cancel newly-mounted Night/Dawn voice sequences from a parent post-mount effect)
   useEffect(() => {
-    stopNarrator();
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
       document.documentElement.scrollTop = 0;

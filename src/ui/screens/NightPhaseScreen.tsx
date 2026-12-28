@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   playNarratorClip,
+  playNarratorSequence,
   stopNarrator,
   type NarratorClipId,
 } from '../../audio/narrator';
@@ -78,17 +79,30 @@ export function canConfirmModeratorInspect(
 /**
  * Unified voice transition helper for EVERY night step (including Mafia on step 0):
  * cancels any in-flight intro/wake chain, stops audio cleanly, pauses ~150ms,
- * then plays `<stepId>_sleep` before advancing.
+ * plays `<stepId>_sleep` completely, then waits a calm post-sleep safety gap
+ * (default 1300ms when moving to another night role, 250ms before Dawn) so the
+ * tail of the audio is never clipped and players have time to close their eyes.
  */
 export async function runNightStepAudioTransition(params: {
   stepId: string;
   isVoiceAuto: boolean;
+  isLastStep?: boolean;
   cancelWakeChain: () => void;
   stopAudio: () => void;
   playClip: (clipId: NarratorClipId) => Promise<void>;
   delayMs?: number;
+  postSleepGapMs?: number;
 }): Promise<void> {
-  const { stepId, isVoiceAuto, cancelWakeChain, stopAudio, playClip, delayMs = 150 } = params;
+  const {
+    stepId,
+    isVoiceAuto,
+    isLastStep = false,
+    cancelWakeChain,
+    stopAudio,
+    playClip,
+    delayMs = 150,
+    postSleepGapMs = isLastStep ? 250 : 1350,
+  } = params;
   cancelWakeChain();
   stopAudio();
   if (!isVoiceAuto) return;
@@ -96,6 +110,9 @@ export async function runNightStepAudioTransition(params: {
     await new Promise<void>((r) => setTimeout(r, delayMs));
   }
   await playClip(`${stepId}_sleep` as NarratorClipId);
+  if (postSleepGapMs > 0) {
+    await new Promise<void>((r) => setTimeout(r, postSleepGapMs));
+  }
 }
 
 export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
@@ -279,21 +296,18 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   // Auto-play Arabic noir voice clips when nightMode === 'voice_auto'
   useEffect(() => {
     if (!isVoiceAuto || !currentModStep) return;
-    let cancelled = false;
     const cancelChain = () => {
-      cancelled = true;
+      stopNarrator();
     };
     stepVoiceCancelRef.current = cancelChain;
-    const playStepVoice = async () => {
-      if (safeModStepIdx === 0) {
-        await playNarratorClip('night_start');
-        if (cancelled) return;
-      }
-      await playNarratorClip(`${currentModStep.id}_wake` as NarratorClipId);
-    };
-    void playStepVoice();
+    const wakeClip = `${currentModStep.id}_wake` as NarratorClipId;
+    if (safeModStepIdx === 0) {
+      // Every night (Night 1, Night 2, ...): play night_start completely, pause 1.5s, then wake first role
+      void playNarratorSequence(['night_start', wakeClip], 1500);
+    } else {
+      void playNarratorClip(wakeClip);
+    }
     return () => {
-      cancelled = true;
       if (stepVoiceCancelRef.current === cancelChain) {
         stepVoiceCancelRef.current = null;
       }
@@ -360,6 +374,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
           await runNightStepAudioTransition({
             stepId: step.id,
             isVoiceAuto,
+            isLastStep,
             cancelWakeChain: () => {
               stepVoiceCancelRef.current?.();
               stepVoiceCancelRef.current = null;
@@ -367,6 +382,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
             stopAudio: stopNarrator,
             playClip: playNarratorClip,
             delayMs: 150,
+            postSleepGapMs: isLastStep ? 250 : 1350,
           });
         }
         if (!mountedRef.current) return;

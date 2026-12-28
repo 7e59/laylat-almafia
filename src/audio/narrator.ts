@@ -121,3 +121,10 @@ export function stopNarrator(): void {
 export function playNarratorClip(clipId: NarratorClipId): Promise<void> {
   return narratorAudioEngine.play(clipId);
 }
+
+export function playNarratorSequence(
+  clips: NarratorClipId[],
+  gapMs = 500
+): Promise<void> {
+  return narratorAudioEngine.playSequence(clips, gapMs);
+}

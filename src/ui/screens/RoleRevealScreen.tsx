@@ -12,6 +12,10 @@ interface RoleRevealScreenProps {
   onExit: () => void;
 }
 
+export function canAdvanceRoleReveal(hasPeeked: boolean): boolean {
+  return hasPeeked;
+}
+
 export const RoleRevealScreen: React.FC<RoleRevealScreenProps> = ({
   players,
   currentIndex,
@@ -26,9 +30,10 @@ export const RoleRevealScreen: React.FC<RoleRevealScreenProps> = ({
 
   useEffect(() => {
     setHasPeeked(false);
-  }, [player.id]);
+  }, [player.id, currentIndex]);
 
   const handleNext = () => {
+    if (!canAdvanceRoleReveal(hasPeeked)) return;
     playConfirm();
     setHasPeeked(false);
     onNext();
@@ -56,9 +61,9 @@ export const RoleRevealScreen: React.FC<RoleRevealScreenProps> = ({
           </span>
         </div>
 
-        <div style={{ marginBlock: 'auto' }}>
+        <div style={{ marginBlock: 'auto', position: 'relative', zIndex: 1 }}>
           <PeekCard
-            key={player.id}
+            key={`${player.id}-${currentIndex}`}
             player={player}
             teammates={teammates}
             loverPartner={loverPartner}
@@ -66,10 +71,11 @@ export const RoleRevealScreen: React.FC<RoleRevealScreenProps> = ({
           />
         </div>
 
-        <div className="screen-footer">
+        <div className="screen-footer" style={{ zIndex: 25 }}>
           <button
             type="button"
             className={`btn btn-full ${hasPeeked ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ touchAction: 'manipulation' }}
             disabled={!hasPeeked}
             onClick={handleNext}
           >

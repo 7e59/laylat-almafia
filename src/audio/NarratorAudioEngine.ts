@@ -147,41 +147,71 @@ export class NarratorAudioEngine {
     });
   }
 
-  public async play(clipId: NarratorClipId): Promise<void> {
-    this.stop();
-    if (isSoundMuted()) return;
-
+  private async playSingleClipUnchecked(
+    clipId: NarratorClipId,
+    mySeq: number
+  ): Promise<boolean> {
+    if (this.playSeq !== mySeq) return false;
     const entry = NARRATOR_MANIFEST[clipId];
-    if (!entry) return;
+    if (!entry) return false;
+
+    // 1. Try studio clip in public/audio/narrator/<id>.mp3
+    const primaryOk = await this.playUrl(this.resolveUrl(entry.file));
+    if (this.playSeq !== mySeq) return false;
+    if (primaryOk) return true;
+
+    // 2. Seamless fallback to existing offline MP3 in public/audio/gulf/<id>.mp3
+    if (entry.legacyFile) {
+      const legacyOk = await this.playUrl(this.resolveUrl(entry.legacyFile));
+      if (this.playSeq !== mySeq) return false;
+      if (legacyOk) return true;
+    }
+
+    // 3. Optional speechSynthesis fallback (disabled by default)
+    if (
+      this.allowSpeechFallback &&
+      this.playSeq === mySeq &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      await new Promise<void>((resolve) => {
+        const u = new SpeechSynthesisUtterance(entry.scriptTashkeel);
+        u.lang = 'ar-SA';
+        u.rate = 0.92;
+        u.onend = () => resolve();
+        u.onerror = () => resolve();
+        window.speechSynthesis.speak(u);
+      });
+      return this.playSeq === mySeq;
+    }
+    return false;
+  }
+
+  public async play(clipId: NarratorClipId): Promise<void> {
+    await this.playSequence([clipId], 0);
+  }
+
+  /**
+   * Plays a sequential queue of narrator clips in strict order with a configurable
+   * silent gap between clips. Aborts cleanly if `stop()` or another `play()` is called.
+   */
+  public async playSequence(
+    clips: NarratorClipId[],
+    gapMs = 500
+  ): Promise<void> {
+    this.stop();
+    if (isSoundMuted() || clips.length === 0) return;
 
     const mySeq = this.playSeq;
     duckNightAmbience(true);
     try {
-      // 1. Try studio clip in public/audio/narrator/<id>.mp3
-      const primaryOk = await this.playUrl(this.resolveUrl(entry.file));
-      if (primaryOk || this.playSeq !== mySeq) return;
-
-      // 2. Seamless fallback to existing offline MP3 in public/audio/gulf/<id>.mp3
-      if (entry.legacyFile) {
-        const legacyOk = await this.playUrl(this.resolveUrl(entry.legacyFile));
-        if (legacyOk || this.playSeq !== mySeq) return;
-      }
-
-      // 3. Optional speechSynthesis fallback (disabled by default)
-      if (
-        this.allowSpeechFallback &&
-        this.playSeq === mySeq &&
-        typeof window !== 'undefined' &&
-        'speechSynthesis' in window
-      ) {
-        await new Promise<void>((resolve) => {
-          const u = new SpeechSynthesisUtterance(entry.scriptTashkeel);
-          u.lang = 'ar-SA';
-          u.rate = 0.92;
-          u.onend = () => resolve();
-          u.onerror = () => resolve();
-          window.speechSynthesis.speak(u);
-        });
+      for (let i = 0; i < clips.length; i++) {
+        if (this.playSeq !== mySeq) return;
+        await this.playSingleClipUnchecked(clips[i], mySeq);
+        if (this.playSeq !== mySeq) return;
+        if (i < clips.length - 1 && gapMs > 0) {
+          await new Promise<void>((r) => setTimeout(r, gapMs));
+        }
       }
     } finally {
       if (this.playSeq === mySeq) {

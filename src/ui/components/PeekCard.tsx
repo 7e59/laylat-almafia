@@ -12,7 +12,7 @@ interface PeekCardProps {
 }
 
 const MAX_DRAG = 444;
-const PEEK_THRESHOLD = 85;
+const PEEK_THRESHOLD = 40;
 const NOIR_ICON_SRC =
   typeof window !== 'undefined'
     ? new URL('icon-192.png', window.location.href).href
@@ -40,7 +40,11 @@ export const PeekCard: React.FC<PeekCardProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
     startYRef.current = e.clientY;
     setDragging(true);
   };
@@ -55,7 +59,14 @@ export const PeekCard: React.FC<PeekCardProps> = ({
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
     setDragging(false);
     startYRef.current = null;
     setOffsetY(0);
