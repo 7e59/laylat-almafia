@@ -7,6 +7,11 @@ import {
   runNightStepAudioTransition,
 } from '../ui/screens/NightPhaseScreen';
 import { canAdvanceRoleReveal } from '../ui/screens/RoleRevealScreen';
+import {
+  getNightDecoyForRound,
+  runRoomNightStepWithAudio,
+  setNightDecoyForRound,
+} from '../ui/screens/RoomScreen';
 import { shareOrDownloadRecapCard } from '../utils/recapCard';
 import {
   assignPlayers,
@@ -739,5 +744,62 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     // Night decoy map starts empty (no pre-selected target for round 1)
     const initialDecoyMap: Record<number, string> = {};
     expect(initialDecoyMap[1] ?? null).toBeNull();
+  });
+
+  it('في الغرفة الجماعية: إرسال إجراء المحقق من المضيف أثناء صوت الاستيقاظ لا يعلّق وينتقل تلقائياً لإغلاق العيون', async () => {
+    const timeline: string[] = [];
+    let activeResolver: (() => void) | null = null;
+
+    const stepPromise = runRoomNightStepWithAudio({
+      step: 'detective',
+      actorAlive: true,
+      voiceEnabled: true,
+      timeoutMs: 5000,
+      inspectReadDelayMs: 15,
+      registerActionResolver: (r) => {
+        activeResolver = r;
+        timeline.push('resolver_registered');
+      },
+      clearActionResolver: (r) => {
+        if (activeResolver === r) activeResolver = null;
+      },
+      playWakeClip: async () => {
+        timeline.push('wake_start');
+        // Simulate Host-Detective submitting action WHILE wake audio is still playing!
+        setTimeout(() => {
+          timeline.push('host_detective_submitted');
+          activeResolver?.();
+        }, 10);
+        await new Promise((r) => setTimeout(r, 35));
+        timeline.push('wake_end');
+      },
+    });
+
+    await stepPromise;
+    timeline.push('proceed_to_sleep_and_dawn');
+
+    expect(timeline).toEqual([
+      'resolver_registered',
+      'wake_start',
+      'host_detective_submitted',
+      'wake_end',
+      'proceed_to_sleep_and_dawn',
+    ]);
+    expect(activeResolver).toBeNull();
+  });
+
+  it('تخمين سري (للتمويه) يبقى محفوظاً طوال خطوات نفس الليلة ويبدأ فارغاً في الليلة التالية فقط', () => {
+    let decoyGuesses: Record<number, string> = {};
+    // Round 1 starts empty
+    expect(getNightDecoyForRound(decoyGuesses, 1)).toBeNull();
+
+    // Player picks target during Night 1 (Mafia step)
+    decoyGuesses = setNightDecoyForRound(decoyGuesses, 1, 'p2');
+    // Still preserved through Doctor/Detective/sleep steps in Night 1
+    expect(getNightDecoyForRound(decoyGuesses, 1)).toBe('p2');
+
+    // Moving to Night 2 starts empty (null) without erasing Night 1's recorded guess
+    expect(getNightDecoyForRound(decoyGuesses, 2)).toBeNull();
+    expect(getNightDecoyForRound(decoyGuesses, 1)).toBe('p2');
   });
 });

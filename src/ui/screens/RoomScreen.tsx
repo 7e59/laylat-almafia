@@ -187,6 +187,83 @@ function formatNightsCount(n: number): string {
   return `${n} ليلة`;
 }
 
+/**
+ * Pure helper for Room Mode night step coordination:
+ * Guarantees that if an actor (including the Host) submits their night action
+ * WHILE the wake narrator audio is still playing, the completion signal is never lost,
+ * waits for wake audio + comfortable read time (for detective/spy), then proceeds to sleep.
+ */
+export async function runRoomNightStepWithAudio(params: {
+  step: NightRoleStepId;
+  actorAlive: boolean;
+  voiceEnabled: boolean;
+  playWakeClip: () => Promise<void>;
+  registerActionResolver: (resolve: () => void) => void;
+  clearActionResolver: (resolve: () => void) => void;
+  decoyWaitMs?: number;
+  timeoutMs?: number;
+  inspectReadDelayMs?: number;
+}): Promise<void> {
+  const {
+    step,
+    actorAlive,
+    voiceEnabled,
+    playWakeClip,
+    registerActionResolver,
+    clearActionResolver,
+    decoyWaitMs = 4500,
+    timeoutMs = 45000,
+    inspectReadDelayMs = 2500,
+  } = params;
+
+  let actionDoneAt: number | null = null;
+  let actionPromise: Promise<void>;
+
+  if (actorAlive) {
+    actionPromise = new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        actionDoneAt = Date.now();
+        clearActionResolver(done);
+        resolve();
+      };
+      // Register BEFORE starting wake audio so early submissions are NEVER lost!
+      registerActionResolver(done);
+      setTimeout(done, timeoutMs);
+    });
+  } else {
+    actionPromise = new Promise<void>((r) => setTimeout(r, decoyWaitMs));
+  }
+
+  const wakePromise = voiceEnabled ? playWakeClip() : Promise.resolve();
+  await Promise.all([wakePromise, actionPromise]);
+
+  // Give Detective / Spy a comfortable read window if they submitted before wake audio finished
+  if (actorAlive && (step === 'detective' || step === 'spy') && actionDoneAt !== null && inspectReadDelayMs > 0) {
+    const elapsed = Date.now() - actionDoneAt;
+    if (elapsed < inspectReadDelayMs) {
+      await new Promise<void>((r) => setTimeout(r, inspectReadDelayMs - elapsed));
+    }
+  }
+}
+
+export function getNightDecoyForRound(
+  guesses: Record<number, string>,
+  round: number
+): string | null {
+  return guesses[round] ?? null;
+}
+
+export function setNightDecoyForRound(
+  guesses: Record<number, string>,
+  round: number,
+  targetId: string
+): Record<number, string> {
+  return { ...guesses, [round]: targetId };
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => window.setTimeout(r, ms));
 }
@@ -641,27 +718,35 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
       hs.activeNightStep = step;
       hs.narratorCaption = getNarratorCaption(stepWakeClip(step), hs.settings.narratorStyle);
-      broadcastState();
-
-      if (voiceEnabledRef.current) {
-        await playNarratorClip(stepWakeClip(step));
-      }
 
       const actorAlive = hasAliveActorForStep(hs.players, step);
-      if (actorAlive) {
-        // Wait for player action (with 45s safety timeout)
-        await new Promise<void>((resolve) => {
+      let broadcastSent = false;
+      await runRoomNightStepWithAudio({
+        step,
+        actorAlive,
+        voiceEnabled: voiceEnabledRef.current,
+        registerActionResolver: (resolve) => {
           hs.nightStepDoneResolver = resolve;
-          window.setTimeout(() => {
-            if (hs.nightStepDoneResolver === resolve) {
-              hs.nightStepDoneResolver = null;
-              resolve();
-            }
-          }, 45000);
-        });
-      } else {
-        // Realistic decoy call so nobody knows this role was eliminated!
-        await sleep(4500);
+          if (!broadcastSent) {
+            broadcastSent = true;
+            broadcastState();
+          }
+        },
+        clearActionResolver: (resolve) => {
+          if (hs.nightStepDoneResolver === resolve) {
+            hs.nightStepDoneResolver = null;
+          }
+        },
+        playWakeClip: () => {
+          if (!broadcastSent) {
+            broadcastSent = true;
+            broadcastState();
+          }
+          return playNarratorClip(stepWakeClip(step));
+        },
+      });
+      if (!broadcastSent) {
+        broadcastState();
       }
 
       if (hs.stage !== 'night') return;
@@ -671,12 +756,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       broadcastState();
 
       if (voiceEnabledRef.current) {
-        // Stop any residual audio, brief 150ms silence, play sleep clip fully, then 1.4s safety pause
+        // Stop any residual audio, brief 150ms silence, play sleep clip fully, then 1.5s safety pause
         stopNarrator();
         await sleep(150);
         await playNarratorClip(stepSleepClip(step));
-        // Tail buffer + calm eyes-closed safety pause before next role OR before Dawn
-        await sleep(1400);
+        // Tail buffer + calm eyes-closed safety pause (1.5s) before next role OR before Dawn
+        await sleep(1500);
       } else {
         await sleep(900);
       }
@@ -1739,15 +1824,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setHunterSelection(null);
     if (snapshot?.stage !== 'night') {
       setPrivateFeedback(null);
-    }
-    if (snapshot?.stage === 'night' && snapshot.activeNightStep === null) {
-      // Clear decoy selection for the newly starting night so nothing is ever pre-selected
-      setNightDecoyGuesses((prev) => {
-        if (!(snapshot.round in prev)) return prev;
-        const next = { ...prev };
-        delete next[snapshot.round];
-        return next;
-      });
     }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
