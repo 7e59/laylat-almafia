@@ -6,3 +6,9 @@ ref/
 android/app/build/
 android/.gradle/
 android/local.properties
+.env
+.env.local
+.env.*.local
+android/app/google-services.json
+
+supabase/.temp/

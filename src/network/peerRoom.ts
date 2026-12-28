@@ -164,7 +164,8 @@ export function joinHostRoom(
     onConnectionStateChange?: (connected: boolean) => void;
     onError: (message: string) => void;
   },
-  reconnectPlayerId?: string
+  reconnectPlayerId?: string,
+  profileId?: string
 ): ClientRoomController {
   const cleanCode = roomCode.replace(/\D/g, '');
   const baseTopic = `${TOPIC_PREFIX}/${cleanCode}`;
@@ -210,6 +211,7 @@ export function joinHostRoom(
         type: 'join',
         name: playerName.trim() || 'لاعب',
         reconnectPlayerId,
+        profileId,
       },
     };
     client.publish(c2hTopic, JSON.stringify(env));

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NarratorAudioEngine } from '../audio/NarratorAudioEngine';
 import { computeRoundAwards } from './awards';
 import { validateSavedGame } from '../storage/persistence';
@@ -12,6 +12,16 @@ import {
   runRoomNightStepWithAudio,
   setNightDecoyForRound,
 } from '../ui/screens/RoomScreen';
+import {
+  clearInviteCooldowns,
+  ensureSilentIdentity,
+  fetchFriendsAndRequests,
+  getInviteCooldownRemainingSec,
+  isSocialConfigured,
+  parseRoomUrlParams,
+  recordInviteCooldown,
+  sendRoomInvite,
+} from '../services/socialClient';
 import { shareOrDownloadRecapCard } from '../utils/recapCard';
 import {
   assignPlayers,
@@ -801,5 +811,55 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     // Moving to Night 2 starts empty (null) without erasing Night 1's recorded guess
     expect(getNightDecoyForRound(decoyGuesses, 2)).toBeNull();
     expect(getNightDecoyForRound(decoyGuesses, 1)).toBe('p2');
+  });
+
+  it('نظام الأصدقاء والدعوات: يعمل بأمان دون مفاتيح Supabase، ويطبّق Rate Limit (30ث)، ويقرأ رابط autoJoin بدقة', async () => {
+    // 1. Offline / unconfigured Supabase graceful degradation (no errors thrown)
+    vi.stubEnv('VITE_SUPABASE_URL', '');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
+    try {
+      expect(isSocialConfigured()).toBe(false);
+      expect(await ensureSilentIdentity('خالد')).toBeNull();
+      expect(await fetchFriendsAndRequests('user-1')).toEqual({
+        accepted: [],
+        incoming: [],
+        outgoing: [],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    // 2. 30-second anti-spam invite cooldown
+    clearInviteCooldowns();
+    const now = 1_700_000_000_000;
+    expect(getInviteCooldownRemainingSec('friend-1', now)).toBe(0);
+    recordInviteCooldown('friend-1', now);
+    expect(getInviteCooldownRemainingSec('friend-1', now + 5_000)).toBe(25);
+    expect(getInviteCooldownRemainingSec('friend-1', now + 31_000)).toBe(0);
+
+    // sendRoomInvite enforces active cooldown before any network call
+    recordInviteCooldown('friend-2', Date.now());
+    const rateLimited = await sendRoomInvite({
+      senderId: 'me',
+      receiverId: 'friend-2',
+      roomCode: '6801',
+      senderName: 'خالد',
+    });
+    expect(rateLimited.ok).toBe(false);
+    expect(rateLimited.cooldownSec).toBeGreaterThan(0);
+
+    // 3. Direct ?room=XXXX&autoJoin=1 URL parsing
+    expect(parseRoomUrlParams('?room=6801&autoJoin=1')).toEqual({
+      roomCode: '6801',
+      autoJoin: true,
+    });
+    expect(parseRoomUrlParams('?room=6801')).toEqual({
+      roomCode: '6801',
+      autoJoin: false,
+    });
+    expect(parseRoomUrlParams('?room=12&autoJoin=1')).toEqual({
+      roomCode: '',
+      autoJoin: false,
+    });
   });
 });

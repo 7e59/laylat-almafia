@@ -75,7 +75,23 @@ import type {
   RoomPublicSnapshot,
 } from '../../network/roomProtocol';
 import { GhostPanel } from '../components/GhostPanel';
+import { FriendsPanel } from '../components/FriendsPanel';
+import { InviteBanner } from '../components/InviteBanner';
+import { InviteFriendsModal } from '../components/InviteFriendsModal';
 import { ModalPortal } from '../components/ModalPortal';
+import {
+  ensureSilentIdentity,
+  fetchFriendsAndRequests,
+  fetchRecentPlayers,
+  markInviteStatus,
+  recordRecentPlayers,
+  subscribeToPresenceAndInvites,
+  updateSocialDisplayName,
+  type FriendEntry,
+  type IncomingRoomInvite,
+  type RecentPlayerEntry,
+  type SocialProfile,
+} from '../../services/socialClient';
 import { PeekCard } from '../components/PeekCard';
 import { RoleModal } from '../components/RoleModal';
 import { TopBar } from '../components/TopBar';
@@ -133,8 +149,9 @@ function clearRoomQueryParam(): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
-    if (url.searchParams.has('room')) {
+    if (url.searchParams.has('room') || url.searchParams.has('autoJoin')) {
       url.searchParams.delete('room');
+      url.searchParams.delete('autoJoin');
       const nextUrl = `${url.pathname}${url.search}${url.hash}`;
       window.history.replaceState({}, '', nextUrl);
     }
@@ -160,6 +177,7 @@ function saveRoomSession(session: SavedRoomSession | null): void {
 
 interface RoomScreenProps {
   initialRoomCode?: string;
+  autoJoin?: boolean;
   autoReconnect?: boolean;
   onExit: () => void;
 }
@@ -169,6 +187,7 @@ interface HostPeerRecord {
   playerId: string;
   name: string;
   connected: boolean;
+  profileId?: string;
   lastSeen?: number;
 }
 
@@ -281,6 +300,7 @@ function appendRoundLog(history: RoundLog[], round: number, events: string[]): R
 
 export const RoomScreen: React.FC<RoomScreenProps> = ({
   initialRoomCode = '',
+  autoJoin = false,
   autoReconnect = false,
   onExit,
 }) => {
@@ -346,6 +366,18 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [managePlayersOpen, setManagePlayersOpen] = useState(false);
   const [confirmKickPlayerId, setConfirmKickPlayerId] = useState<string | null>(null);
   const autoReconnectedRef = useRef(false);
+  const autoJoinedRef = useRef(false);
+
+  // Silent Online Social Identity (Supabase + Realtime Presence + Invites)
+  const [socialProfile, setSocialProfile] = useState<SocialProfile | null>(null);
+  const [friends, setFriends] = useState<FriendEntry[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendEntry[]>([]);
+  const [recentPlayers, setRecentPlayers] = useState<RecentPlayerEntry[]>([]);
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(() => new Set());
+  const [incomingInvite, setIncomingInvite] = useState<IncomingRoomInvite | null>(null);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const socialProfileRef = useRef<SocialProfile | null>(null);
+  socialProfileRef.current = socialProfile;
 
   // Controllers & Host authoritative refs
   const hostCtrlRef = useRef<HostRoomController | null>(null);
@@ -443,14 +475,72 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     unlockedGhostIds: new Set(),
   });
 
+  const refreshSocialLists = async (profileId: string) => {
+    const [fr, rec] = await Promise.all([
+      fetchFriendsAndRequests(profileId),
+      fetchRecentPlayers(profileId),
+    ]);
+    setFriends(fr.accepted);
+    setIncomingRequests(fr.incoming);
+    setRecentPlayers(rec);
+  };
+
+  // Silent anonymous identity + Realtime Presence & Room Invites (gracefully no-ops offline)
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe = () => {};
+    void ensureSilentIdentity(myName).then((prof) => {
+      if (cancelled || !prof) return;
+      setSocialProfile(prof);
+      if (!myName.trim() && prof.display_name && prof.display_name !== 'لاعب') {
+        setMyName(prof.display_name);
+      }
+      void refreshSocialLists(prof.id);
+      unsubscribe = subscribeToPresenceAndInvites({
+        profileId: prof.id,
+        onOnlineIdsChange: setOnlineIds,
+        onIncomingInvite: (inv) => {
+          playMorning();
+          setIncomingInvite(inv);
+        },
+        onFriendshipsChanged: () => {
+          void refreshSocialLists(prof.id);
+        },
+      });
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  // Auto-record recent peers when a match starts or finishes
+  useEffect(() => {
+    if (!socialProfile || !snapshot) return;
+    if (snapshot.stage !== 'role_reveal' && snapshot.stage !== 'game_over') return;
+    const peerProfileIds = snapshot.players
+      .map((p) => p.profileId)
+      .filter((id): id is string => Boolean(id) && id !== socialProfile.id);
+    if (peerProfileIds.length > 0) {
+      void recordRecentPlayers(socialProfile.id, peerProfileIds).then(() =>
+        refreshSocialLists(socialProfile.id)
+      );
+    }
+  }, [snapshot?.stage, socialProfile?.id]);
+
   useEffect(() => {
     if (autoReconnect && savedSession && !autoReconnectedRef.current) {
       autoReconnectedRef.current = true;
       setJoinCode(savedSession.roomCode);
       setMyName(savedSession.name);
       handleJoinGuest(savedSession.roomCode, savedSession.name, savedSession.playerId);
+    } else if (autoJoin && initialRoomCode.length === 4 && !autoJoinedRef.current) {
+      autoJoinedRef.current = true;
+      const preferredName = myName.trim() || savedSession?.name || 'لاعب';
+      setJoinCode(initialRoomCode);
+      handleJoinGuest(initialRoomCode, preferredName);
     }
-  }, [autoReconnect, savedSession]);
+  }, [autoReconnect, autoJoin, initialRoomCode, savedSession]);
 
   // Host heartbeat monitor: mark silent guests as disconnected after 26s
   useEffect(() => {
@@ -567,6 +657,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             alive: true,
             isHost: p.peerId === 'HOST',
             connected: p.connected,
+            profileId: p.profileId,
           }))
         : hs.players.map((p) => {
             const peer = hs.peers.find((x) => x.playerId === p.id);
@@ -577,6 +668,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               alive: p.alive,
               isHost: peer?.peerId === 'HOST',
               connected: peer?.connected ?? false,
+              profileId: peer?.profileId,
               eliminatedRound: p.eliminatedRound,
               eliminationOrder: p.eliminationOrder,
               revealedRole: getPublicRevealedRole(
@@ -1155,7 +1247,18 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         } else {
           hs.nextPlayerSeq = 2;
           hs.stage = 'lobby';
-          hs.peers = [{ peerId: 'HOST', playerId: 'p_1', name: cleanName, connected: true }];
+          hs.peers = [
+            {
+              peerId: 'HOST',
+              playerId: 'p_1',
+              name: cleanName,
+              connected: true,
+              profileId: socialProfileRef.current?.id,
+            },
+          ];
+          if (socialProfileRef.current) {
+            void updateSocialDisplayName(socialProfileRef.current.id, cleanName);
+          }
           setMyPlayerId('p_1');
           broadcastState();
         }
@@ -1236,10 +1339,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               playerId: assignedId,
               name: msg.name.trim() || `لاعب ${hs.peers.length + 1}`,
               connected: true,
+              profileId: msg.profileId,
               lastSeen: Date.now(),
             });
           } else {
             existing.connected = true;
+            if (msg.profileId) existing.profileId = msg.profileId;
             existing.lastSeen = Date.now();
           }
           const snap = buildSnapshot();
@@ -1344,6 +1449,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       reconnectId ??
       (savedSession?.roomCode === code ? savedSession.playerId : undefined);
 
+    if (socialProfileRef.current) {
+      void updateSocialDisplayName(socialProfileRef.current.id, playerNameToUse);
+    }
+
     const ctrl = joinHostRoom(
       code,
       playerNameToUse,
@@ -1433,7 +1542,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           }
         },
       },
-      matchingReconnectId
+      matchingReconnectId,
+      socialProfileRef.current?.id
     );
 
     clientCtrlRef.current = ctrl;
@@ -1835,10 +1945,30 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const isHost = entryMode === 'host';
   const myPublic = snapshot?.players.find((p) => p.id === myPlayerId) ?? null;
 
+  const inviteBannerNode = (
+    <InviteBanner
+      invite={incomingInvite}
+      onAccept={(inv) => {
+        setIncomingInvite(null);
+        void markInviteStatus(inv.id, 'accepted');
+        destroyActiveControllers();
+        setSnapshot(null);
+        setEntryMode('guest');
+        setJoinCode(inv.roomCode);
+        handleJoinGuest(inv.roomCode, myName.trim() || socialProfile?.display_name || 'لاعب');
+      }}
+      onDismiss={(inv) => {
+        setIncomingInvite(null);
+        void markInviteStatus(inv.id, 'expired');
+      }}
+    />
+  );
+
   /* 1. Entry Choose / Host Form / Guest Form */
   if (!snapshot) {
     return (
       <>
+        {inviteBannerNode}
         <TopBar
           title="غرفة جماعية"
           onBack={() => {
@@ -1929,6 +2059,17 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   الانضمام إلى غرفة برمز
                 </button>
               </div>
+
+              <FriendsPanel
+                profile={socialProfile}
+                friends={friends}
+                incomingRequests={incomingRequests}
+                recentPlayers={recentPlayers}
+                onlineIds={onlineIds}
+                onRefresh={() => {
+                  if (socialProfile) void refreshSocialLists(socialProfile.id);
+                }}
+              />
             </div>
           )}
 
@@ -2504,6 +2645,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             <div className="row-center" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
               <button
                 type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 38, fontSize: 13, paddingInline: 14 }}
+                onClick={() => setInviteModalOpen(true)}
+              >
+                <UsersIcon size={15} />
+                <span>دعوة الأصدقاء</span>
+              </button>
+              <button
+                type="button"
                 className="btn btn-secondary"
                 style={{ minHeight: 38, fontSize: 13, paddingInline: 14 }}
                 onClick={() => handleShareRoomLink(snapshot.roomCode)}
@@ -2522,6 +2672,18 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               )}
             </div>
           </div>
+          {inviteBannerNode}
+          <InviteFriendsModal
+            open={inviteModalOpen}
+            onClose={() => setInviteModalOpen(false)}
+            roomCode={snapshot.roomCode}
+            senderName={myName.trim() || socialProfile?.display_name || 'المضيف'}
+            publicWebUrl={PUBLIC_WEB_URL}
+            profile={socialProfile}
+            friends={friends}
+            recentPlayers={recentPlayers}
+            onlineIds={onlineIds}
+          />
 
           {isHost && (
             <div className="surface-card stack-xs">

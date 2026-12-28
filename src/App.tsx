@@ -39,6 +39,8 @@ import {
 } from './storage/persistence';
 import { stopNarrator } from './audio/narrator';
 import { stopNightAmbience } from './audio/soundEngine';
+import { bindNativePushClickListener } from './services/pushService';
+import { parseRoomUrlParams } from './services/socialClient';
 import { releaseScreenWakeLock, requestScreenWakeLock } from './utils/wakeLock';
 import { DiscussionScreen } from './ui/screens/DiscussionScreen';
 import { GameOverScreen } from './ui/screens/GameOverScreen';
@@ -95,13 +97,13 @@ export const App: React.FC = () => {
   const [roomMode, setRoomMode] = useState<{
     open: boolean;
     initialCode: string;
+    autoJoin?: boolean;
     autoReconnect?: boolean;
   }>(() => {
     if (typeof window === 'undefined') return { open: false, initialCode: '' };
-    const params = new URLSearchParams(window.location.search);
-    const code = (params.get('room') ?? '').replace(/\D/g, '').slice(0, 4);
+    const { roomCode: code, autoJoin } = parseRoomUrlParams(window.location.search);
     if (code.length === 4) {
-      return { open: true, initialCode: code };
+      return { open: true, initialCode: code, autoJoin };
     }
     try {
       const raw =
@@ -124,6 +126,13 @@ export const App: React.FC = () => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
   }, [theme]);
+
+  // Open invited room directly when tapping an Android push notification
+  useEffect(() => {
+    return bindNativePushClickListener((roomCode) => {
+      setRoomMode({ open: true, initialCode: roomCode, autoJoin: true });
+    });
+  }, []);
 
   const scoredGameRef = useRef(false);
 
@@ -571,6 +580,7 @@ export const App: React.FC = () => {
         <SwUpdateBanner suppress={true} />
         <RoomScreen
           initialRoomCode={roomMode.initialCode}
+          autoJoin={roomMode.autoJoin}
           autoReconnect={roomMode.autoReconnect}
           onExit={() => setRoomMode({ open: false, initialCode: '' })}
         />

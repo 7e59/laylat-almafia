@@ -40,6 +40,7 @@ export interface PublicPlayerView {
   connected: boolean;
   eliminatedRound?: number;
   eliminationOrder?: number;
+  profileId?: string;
   revealedRole?: RoleId;
   revealedLastWill?: string;
 }
@@ -97,7 +98,7 @@ export interface RoomPublicSnapshot {
 
 /** Messages sent from Client -> Host */
 export type ClientToHostMsg =
-  | { type: 'join'; name: string; reconnectPlayerId?: string }
+  | { type: 'join'; name: string; reconnectPlayerId?: string; profileId?: string }
   | { type: 'ready_role' }
   | {
       type: 'night_action';
