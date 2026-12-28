@@ -1146,4 +1146,31 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(countUnreadChatMessages(msgs, 'p1', new Set(['c2']))).toBe(1);
     expect(countUnreadChatMessages(msgs, 'p1', new Set(['c2', 'c4']))).toBe(0);
   });
+
+  it('قواعد React Hooks (#310): عدم وجود أي Hook بعد return شرطي في RoomScreen أو RoomChatDrawer أو FriendsPanel', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const roomSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/screens/RoomScreen.tsx'),
+      'utf8'
+    );
+    const firstEarlyReturnIdx = roomSource.indexOf('  if (!snapshot) {\n    return (');
+    expect(firstEarlyReturnIdx).toBeGreaterThan(0);
+    const afterEarlyReturn = roomSource.slice(firstEarlyReturnIdx);
+    expect(afterEarlyReturn).not.toMatch(/\buse(Effect|State|Memo|Callback|Ref)\s*\(/);
+
+    // Also verify RoomChatDrawer & FriendsPanel have zero hooks after early return
+    for (const rel of [
+      'src/ui/components/RoomChatDrawer.tsx',
+      'src/ui/components/FriendsPanel.tsx',
+      'src/ui/components/GhostPanel.tsx',
+    ]) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      const retIdx = src.search(/\n  if \([^)]+\) return /);
+      if (retIdx > 0) {
+        const tail = src.slice(retIdx);
+        expect(tail).not.toMatch(/\buse(Effect|State|Memo|Callback|Ref)\s*\(/);
+      }
+    }
+  });
 });

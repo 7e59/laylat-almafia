@@ -156,7 +156,11 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
             <span className="text-muted" style={{ fontSize: 12 }}>
               هويتي (كود الصديق)
             </span>
-            <span className="heading-lg tabular" dir="ltr" style={{ fontSize: 18, color: 'var(--brass)' }}>
+            <span
+              className="heading-lg tabular"
+              dir="ltr"
+              style={{ fontSize: 18, color: 'var(--brass)', whiteSpace: 'nowrap' }}
+            >
               {profile.friend_code}
             </span>
           </div>

@@ -702,6 +702,28 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     return () => window.clearInterval(id);
   }, [snapshot?.stage, snapshot?.discussionEndsAt, snapshot?.defenseTimer, snapshot?.nightStepEndsAt]);
 
+  // Mark visible chat messages as seen while the unified chat drawer is open
+  useEffect(() => {
+    if (!chatDrawerOpen) return;
+    const allIds = [
+      ...publicChat.map((m) => m.id),
+      ...mafiaChat.map((m) => m.id),
+      ...ghostChat.map((m) => m.id),
+    ];
+    if (allIds.length === 0) return;
+    setSeenChatIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of allIds) {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [chatDrawerOpen, publicChat, mafiaChat, ghostChat]);
+
   // Host background/network recovery: restore Wake Lock and reconnect without destroying the room
   useEffect(() => {
     if (entryMode !== 'host' || !snapshot) return;
@@ -2742,28 +2764,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       <EyeIcon size={18} />
     </button>
   ) : null;
-
-  // Mark visible chat messages as seen while the unified chat drawer is open
-  useEffect(() => {
-    if (!chatDrawerOpen) return;
-    const allIds = [
-      ...publicChat.map((m) => m.id),
-      ...mafiaChat.map((m) => m.id),
-      ...ghostChat.map((m) => m.id),
-    ];
-    if (allIds.length === 0) return;
-    setSeenChatIds((prev) => {
-      let changed = false;
-      const next = new Set(prev);
-      for (const id of allIds) {
-        if (!next.has(id)) {
-          next.add(id);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [chatDrawerOpen, publicChat, mafiaChat, ghostChat]);
 
   const lastWillModalNode = lastWillOpen ? (
     <div
