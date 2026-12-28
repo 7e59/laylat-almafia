@@ -712,6 +712,7 @@ export const App: React.FC = () => {
           runoffCandidateIds={game.runoffCandidateIds}
           outcome={game.lastVoteOutcome}
           pendingHunterId={game.pendingHunterId}
+          hasWinner={Boolean(game.winner)}
           onSubmitVote={handleSubmitVote}
           onSubmitQuickVote={handleSubmitQuickVote}
           onContinueAfterVote={handleContinueAfterVote}

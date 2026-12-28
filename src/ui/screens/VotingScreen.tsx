@@ -19,6 +19,7 @@ interface VotingScreenProps {
   runoffCandidateIds: string[] | null;
   outcome: DayVoteOutcome | null;
   pendingHunterId: string | null;
+  hasWinner?: boolean;
   onSubmitVote: (targetId: string | null) => void;
   onSubmitQuickVote: (targetId: string | null) => void;
   onContinueAfterVote: () => void;
@@ -35,6 +36,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
   runoffCandidateIds,
   outcome,
   pendingHunterId,
+  hasWinner = false,
   onSubmitVote,
   onSubmitQuickVote,
   onContinueAfterVote,
@@ -263,7 +265,9 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
               className="btn btn-primary btn-full"
               onClick={onContinueAfterVote}
             >
-              {outcome.runoffRequired
+              {hasWinner
+                ? 'عرض النتيجة النهائية'
+                : outcome.runoffRequired
                 ? 'بدء جولة التصويت الفاصلة'
                 : outcome.hunterRevengePending
                 ? 'تنفيذ انتقام الصياد'

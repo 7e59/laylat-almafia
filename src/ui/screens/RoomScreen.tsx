@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import {
   getNarratorCaption,
   playNarratorClip,
+  playNarratorSequence,
   stopNarrator,
   unlockNarratorAudio,
   type NarratorClipId,
@@ -177,6 +178,13 @@ function stepWakeClip(step: NightRoleStepId): NarratorClipId {
 
 function stepSleepClip(step: NightRoleStepId): NarratorClipId {
   return `${step}_sleep` as NarratorClipId;
+}
+
+function formatNightsCount(n: number): string {
+  if (n === 1) return 'ليلة واحدة';
+  if (n === 2) return 'ليلتين';
+  if (n >= 3 && n <= 10) return `${n} ليالٍ`;
+  return `${n} ليلة`;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -620,14 +628,16 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
     if (voiceEnabledRef.current) {
       await playNarratorClip('night_start');
+      await sleep(1500);
     } else {
       await sleep(1400);
     }
-    await sleep(800);
 
     const steps = getActiveStepsForNight(hs.players, hs.round);
 
-    for (const step of steps) {
+    for (let sIdx = 0; sIdx < steps.length; sIdx++) {
+      const step = steps[sIdx];
+      const isLastNightStep = sIdx >= steps.length - 1;
       if (hs.stage !== 'night') return;
 
       hs.activeNightStep = step;
@@ -662,11 +672,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       broadcastState();
 
       if (voiceEnabledRef.current) {
+        // Stop any residual audio, brief 150ms silence, play sleep clip fully, then safety gap
+        stopNarrator();
+        await sleep(150);
         await playNarratorClip(stepSleepClip(step));
+        // Tail buffer (~250ms) + calm eyes-closed safety pause before next role (or Dawn)
+        await sleep(isLastNightStep ? 400 : 1400);
       } else {
         await sleep(900);
       }
-      await sleep(600);
     }
 
     // Resolve night & announce morning!
@@ -708,10 +722,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     pushGhostFeed(`صباح الجولة ${hs.round}: ${resolved.outcome.summaryLines.join(' — ')}`);
 
     if (voiceEnabledRef.current) {
-      await playNarratorClip('morning_wake');
-      if (resolved.outcome.mutedPlayerId) {
-        await playNarratorClip('morning_muted');
-      }
+      const dawnQueue: NarratorClipId[] = resolved.outcome.mutedPlayerId
+        ? ['morning_wake', 'morning_muted']
+        : ['morning_wake'];
+      await playNarratorSequence(dawnQueue, 500);
     } else if (resolved.outcome.killedPlayerIds.length > 0) {
       playAlert();
     } else {
@@ -1290,6 +1304,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             setGhostLiveFeed([]);
             setDeadChat([]);
             setMyGhostGuessIds([]);
+            setNightDecoyGuesses({});
             setMyLastWillDraft('');
             setTimelineOpen(false);
           } else if (msg.type === 'private_feedback') {
@@ -2014,9 +2029,18 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
+      style={{
+        alignItems: 'flex-start',
+        paddingTop: 'calc(24px + var(--safe-top))',
+        overflowY: 'auto',
+      }}
       onClick={() => setLastWillOpen(false)}
     >
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-sheet"
+        style={{ maxHeight: '85dvh', overflowY: 'auto' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <h2 className="heading-lg">وصيتي الأخيرة</h2>
         <p className="text-secondary" style={{ margin: 0, fontSize: 14 }}>
           تُكشف تلقائياً للجميع إذا أُقصيت ليلاً أو بالتصويت. يمكنك تعديلها في أي وقت (ويمكن للمافيا كتابة وصية للخداع).
@@ -2028,6 +2052,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           style={{ height: 'auto', padding: 12, resize: 'none' }}
           value={myLastWillDraft}
           placeholder="اكتب وصيتك هنا (حتى 140 حرفاً)…"
+          onFocus={(e) => {
+            const el = e.currentTarget;
+            window.setTimeout(() => {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 120);
+          }}
           onChange={(e) => setMyLastWillDraft(e.target.value)}
         />
         <div className="stack-xs">
@@ -3118,18 +3148,20 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
                 {quickRoleTooltipNode}
 
-                {/* Night Citizen Decoy: Private guess so everyone taps their phone at night */}
+                {/* Night Decoy: Private tap so everyone touches their phone at night without leaking roles */}
                 <div className="surface-card stack-xs" style={{ width: '100%', textAlign: 'start', padding: 14 }}>
                   <div className="row-between">
                     <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--brass)' }}>
-                      تخمين سري (للتمويه)
+                      {isMafiaTeam(privateRole.role) ? 'تمويه حركة اليد' : 'تخمين سري (للتمويه)'}
                     </span>
                     <span className="text-muted" style={{ fontSize: 12 }}>
-                      {nightDecoyGuesses[snapshot.round] ? 'تم الحفظ' : 'خاص بك'}
+                      {nightDecoyGuesses[snapshot.round] ? 'تم الاختيار' : 'خاص بك'}
                     </span>
                   </div>
                   <span className="text-secondary" style={{ fontSize: 13 }}>
-                    من تشك أنه المافيا الآن؟ (لا يؤثر على اللعب — يحمي سرية حركة اليد)
+                    {isMafiaTeam(privateRole.role)
+                      ? 'اضغط على أي اسم عشوائي أثناء انتظار بقية الأدوار لحماية سرية حركة اليد'
+                      : 'من تشك أنه المافيا الآن؟ (لا يؤثر على اللعب — يحمي سرية حركة اليد)'}
                   </span>
                   <div
                     style={{
@@ -3811,7 +3843,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 className="btn btn-primary btn-full"
                 onClick={handleHostContinueAfterVote}
               >
-                {out.runoffRequired
+                {snapshot.winner
+                  ? 'عرض النتيجة النهائية'
+                  : out.runoffRequired
                   ? 'بدء جولة التصويت الفاصلة'
                   : out.hunterRevengePending
                   ? 'انتقام الصياد'
@@ -4032,7 +4066,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             </section>
           )}
 
-          {Object.keys(nightDecoyGuesses).length > 0 && (() => {
+          {privateRole && !isMafiaTeam(privateRole.role) && Object.keys(nightDecoyGuesses).length > 0 && (() => {
             const mafiaIds = new Set(
               snapshot.players
                 .filter((p) => p.revealedRole && isMafiaTeam(p.revealedRole))
@@ -4046,74 +4080,101 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   تخميناتك السرية أثناء الليل
                 </span>
                 <span className="text-secondary" style={{ fontSize: 14 }}>
-                  أصبت المافيا في {hits} من {entries.length} ليالٍ
+                  أصبت المافيا في {hits} من {formatNightsCount(entries.length)}
                 </span>
               </section>
             );
           })()}
 
-          <div className="screen-footer">
-            <button
-              type="button"
-              className="btn btn-secondary btn-full"
-              onClick={async () => {
-                setShareRecapStatus('جاري تجهيز البطاقة…');
-                const res = await shareOrDownloadRecapCard({
-                  winner: snapshot.winner!,
-                  players: pseudoPlayers,
-                  roundsPlayed: snapshot.round,
-                  awards,
-                });
-                playConfirm();
-                setShareRecapStatus(
-                  res === 'shared'
-                    ? 'تمت مشاركة بطاقة النتيجة'
-                    : res === 'downloaded'
-                    ? 'تم حفظ صورة النتيجة PNG'
-                    : 'تعذّر إنشاء البطاقة'
-                );
-                window.setTimeout(() => setShareRecapStatus(null), 2600);
-              }}
-            >
-              <ShareIcon size={18} />
-              <span>{shareRecapStatus ?? 'مشاركة جريدة الفجر (واتساب / صورة)'}</span>
-            </button>
+          {/* Secondary actions inside scrollable area so the sticky footer stays compact */}
+          <section className="stack-xs" style={{ paddingTop: 4 }}>
             {isHost ? (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-full"
-                  onClick={handleHostStartMatch}
-                >
-                  جولة جديدة بنفس الإعدادات
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-full"
-                  onClick={handleHostReturnToLobby}
-                >
-                  العودة للوبي لتعديل الأدوار
-                </button>
-              </>
+              <button
+                type="button"
+                className="btn btn-ghost btn-full"
+                style={{ minHeight: 42, fontSize: 14 }}
+                onClick={handleHostReturnToLobby}
+              >
+                العودة للوبي لتعديل الأدوار
+              </button>
             ) : (
-              <span className="text-muted" style={{ textAlign: 'center' }}>
+              <span className="text-muted" style={{ textAlign: 'center', fontSize: 13 }}>
                 بانتظار المضيف لبدء جولة جديدة…
               </span>
             )}
             <button
               type="button"
-              className="btn btn-ghost btn-full"
+              className="btn btn-ghost"
               style={{
-                minHeight: 38,
+                alignSelf: 'center',
+                minHeight: 36,
+                paddingInline: 14,
                 fontSize: 13,
-                color: 'var(--text-secondary)',
-                borderColor: 'var(--border-subtle)',
+                color: 'var(--brass)',
+                borderColor: 'transparent',
+                backgroundColor: 'transparent',
+                gap: 6,
               }}
               onClick={() => void openExternalUrl(KOFI_URL)}
             >
               <CoffeeIcon size={15} />
               <span>أعجبتك اللعبة؟ ادعم المطور</span>
             </button>
+          </section>
+
+          <div className="screen-footer">
+            {shareRecapStatus && (
+              <div
+                role="status"
+                className="text-muted"
+                style={{ textAlign: 'center', fontSize: 12.5, color: 'var(--brass)' }}
+              >
+                {shareRecapStatus}
+              </div>
+            )}
+            <div className="row-between" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ flex: 1.2, minHeight: 46, fontSize: 14, paddingInline: 12 }}
+                onClick={async () => {
+                  setShareRecapStatus('جاري تجهيز الصورة…');
+                  const res = await shareOrDownloadRecapCard({
+                    winner: snapshot.winner!,
+                    players: pseudoPlayers,
+                    roundsPlayed: snapshot.round,
+                    awards,
+                  });
+                  if (res === 'shared') {
+                    playConfirm();
+                    setShareRecapStatus('تمت مشاركة جريدة الفجر');
+                  } else if (res === 'downloaded') {
+                    playConfirm();
+                    setShareRecapStatus('تم حفظ صورة جريدة الفجر');
+                  } else if (res === 'cancelled') {
+                    setShareRecapStatus(null);
+                  } else {
+                    setShareRecapStatus('تعذّر تجهيز صورة جريدة الفجر');
+                  }
+                  if (res !== 'cancelled') {
+                    window.setTimeout(() => setShareRecapStatus(null), 3000);
+                  }
+                }}
+              >
+                <ShareIcon size={17} />
+                <span>مشاركة جريدة الفجر</span>
+              </button>
+              {isHost && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: 1, minHeight: 46, fontSize: 14, paddingInline: 12 }}
+                  onClick={handleHostStartMatch}
+                >
+                  جولة جديدة
+                </button>
+              )}
+            </div>
           </div>
         </main>
         {leaveModalNode}

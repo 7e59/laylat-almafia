@@ -114,25 +114,25 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
           )}
 
           {snapshot.defenseTimer && activeTimerMs !== null && activeTimerMs > 0 && (
-            <div className="surface-card accent-tint stack-xs" style={{ textAlign: 'center', padding: 24 }}>
-              <span style={{ color: '#f08a8a', fontWeight: 600, fontSize: 18 }}>
+            <div className="surface-card accent-tint stack-xs tv-stage-card" style={{ textAlign: 'center', padding: 28 }}>
+              <span style={{ color: '#f08a8a', fontWeight: 600, fontSize: 20 }}>
                 وقت الدفاع: <bdi>{snapshot.defenseTimer.playerName}</bdi>
               </span>
-              <div className="heading-xl tabular" dir="ltr" style={{ fontSize: 52 }}>
+              <div className="heading-xl tabular tv-giant-timer" dir="ltr">
                 {formatMs(activeTimerMs)}
               </div>
             </div>
           )}
 
           {!snapshot.defenseTimer && snapshot.stage === 'discussion' && activeTimerMs !== null && (
-            <div className="surface-card stack-xs" style={{ textAlign: 'center', padding: 24 }}>
-              <div className="row-center" style={{ justifyContent: 'center', gap: 12 }}>
-                <ClockIcon size={28} />
-                <span className="heading-xl tabular" dir="ltr" style={{ fontSize: 52 }}>
+            <div className="surface-card stack-xs tv-stage-card" style={{ textAlign: 'center', padding: 28 }}>
+              <div className="row-center" style={{ justifyContent: 'center', gap: 14 }}>
+                <ClockIcon size={32} />
+                <span className="heading-xl tabular tv-giant-timer" dir="ltr">
                   {formatMs(activeTimerMs)}
                 </span>
               </div>
-              <span className="text-secondary" style={{ fontSize: 18 }}>
+              <span className="text-secondary" style={{ fontSize: 19 }}>
                 وقت النقاش النهاري
               </span>
             </div>
@@ -199,14 +199,14 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               return (
                 <div
                   key={p.id}
-                  className={`player-row ${p.alive ? '' : 'dead'}`}
-                  style={{ minHeight: 46, paddingInline: 12, paddingBlock: 6 }}
+                  className={`player-row ${p.alive ? '' : 'dead tv-dead-row'}`}
+                  style={{ minHeight: 52, paddingInline: 14, paddingBlock: 8 }}
                 >
                   <div className="player-row-start">
-                    <span className="seat-badge" style={{ width: 30, height: 30, fontSize: 13 }}>
+                    <span className="seat-badge" style={{ width: 32, height: 32, fontSize: 14 }}>
                       {p.seatNumber}
                     </span>
-                    <span className="player-name" style={{ fontSize: 15 }}>
+                    <span className="player-name" style={{ fontSize: 16.5 }}>
                       <bdi>{p.name}</bdi>
                     </span>
                   </div>
