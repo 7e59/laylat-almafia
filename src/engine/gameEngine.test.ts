@@ -862,4 +862,46 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       autoJoin: false,
     });
   });
+
+  it('إشعارات أندرويد (Native APK) بدون Firebase لا تستدعي PushNotifications.register وترجع رسالة منظمة بدون كراش', async () => {
+    const registerSpy = vi.fn();
+    const requestPermSpy = vi.fn();
+    vi.doMock('@capacitor/push-notifications', () => ({
+      PushNotifications: {
+        register: registerSpy,
+        requestPermissions: requestPermSpy,
+        addListener: vi.fn(),
+      },
+    }));
+
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-test-key');
+    vi.stubEnv('VITE_ANDROID_FIREBASE_CONFIGURED', 'false');
+
+    const prevWindow = globalThis.window;
+    (globalThis as unknown as { window: unknown }).window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => 'android',
+      },
+    };
+
+    try {
+      const { enablePushNotifications, isAndroidFirebaseConfigured } = await import(
+        '../services/pushService'
+      );
+      expect(isAndroidFirebaseConfigured()).toBe(false);
+
+      const res = await enablePushNotifications('user-android-1');
+      expect(res.ok).toBe(false);
+      expect(res.state).toBe('unsupported');
+      expect(res.message).toContain('Firebase');
+      expect(registerSpy).not.toHaveBeenCalled();
+      expect(requestPermSpy).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = prevWindow;
+      vi.unstubAllEnvs();
+      vi.doUnmock('@capacitor/push-notifications');
+    }
+  });
 });

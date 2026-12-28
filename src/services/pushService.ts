@@ -7,6 +7,13 @@ export type PushPermissionState =
   | 'ios_needs_pwa'
   | 'unsupported';
 
+export function isAndroidFirebaseConfigured(): boolean {
+  const override = (import.meta.env?.VITE_ANDROID_FIREBASE_CONFIGURED ?? '').trim().toLowerCase();
+  if (override === 'true') return true;
+  if (override === 'false') return false;
+  return typeof __ANDROID_FIREBASE_CONFIGURED__ !== 'undefined' && __ANDROID_FIREBASE_CONFIGURED__ === true;
+}
+
 function isCapacitorNativeAndroid(): boolean {
   if (typeof window === 'undefined') return false;
   const cap = (window as unknown as {
@@ -61,8 +68,16 @@ export async function enablePushNotifications(
     };
   }
 
-  // 1. Native Android (Capacitor PushNotifications — safe optional integration)
+  // 1. Native Android (Capacitor PushNotifications — strictly guarded against missing Firebase)
   if (isCapacitorNativeAndroid()) {
+    if (!isAndroidFirebaseConfigured()) {
+      return {
+        ok: false,
+        state: 'unsupported',
+        message: 'الإشعارات داخل التطبيق مفعّلة — إشعارات الخلفية للأندرويد تتطلب ربط Firebase في هذا الإصدار',
+      };
+    }
+
     try {
       const { PushNotifications } = await import('@capacitor/push-notifications');
       const perm = await PushNotifications.requestPermissions();
@@ -188,7 +203,7 @@ export async function enablePushNotifications(
 export function bindNativePushClickListener(
   onOpenRoom: (roomCode: string) => void
 ): () => void {
-  if (!isCapacitorNativeAndroid()) return () => {};
+  if (!isCapacitorNativeAndroid() || !isAndroidFirebaseConfigured()) return () => {};
   let removeHandle: { remove: () => Promise<void> } | null = null;
   void import('@capacitor/push-notifications')
     .then(({ PushNotifications }) =>
