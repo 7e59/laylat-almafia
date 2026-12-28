@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { playNarratorClip } from '../../audio/narrator';
+import { playNarratorClip, stopNarrator } from '../../audio/narrator';
 import { playAlert, playMorning } from '../../audio/soundEngine';
 import { ROLES } from '../../engine/roles';
 import type { NightOutcome, Player } from '../../engine/types';
@@ -29,17 +29,26 @@ export const NightResultScreen: React.FC<NightResultScreenProps> = ({
     : null;
 
   useEffect(() => {
+    let cancelled = false;
     if (hasKills) {
       playAlert();
     } else {
       playMorning();
     }
-    if (mutedPlayer && isVoiceAuto) {
-      const id = window.setTimeout(() => {
-        playNarratorClip('morning_muted');
-      }, 600);
-      return () => window.clearTimeout(id);
+    if (isVoiceAuto) {
+      const runDawnVoice = async () => {
+        await playNarratorClip('morning_wake');
+        if (cancelled) return;
+        if (mutedPlayer) {
+          await playNarratorClip('morning_muted');
+        }
+      };
+      void runDawnVoice();
     }
+    return () => {
+      cancelled = true;
+      stopNarrator();
+    };
   }, [hasKills, outcome.round, mutedPlayer?.id, isVoiceAuto]);
 
   return (

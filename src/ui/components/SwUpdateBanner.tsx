@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface SwUpdateBannerProps {
-  /** When true (active match in progress), defer showing the update banner so we never interrupt gameplay */
+  /** When true (active match in progress), defer auto-reload/banner so we never interrupt gameplay */
   suppress: boolean;
 }
 
 export const SwUpdateBanner: React.FC<SwUpdateBannerProps> = ({ suppress }) => {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const [pendingReload, setPendingReload] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const suppressRef = useRef(suppress);
+  suppressRef.current = suppress;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -17,6 +20,10 @@ export const SwUpdateBanner: React.FC<SwUpdateBannerProps> = ({ suppress }) => {
     let refreshing = false;
     const onControllerChange = () => {
       if (refreshing) return;
+      if (suppressRef.current) {
+        setPendingReload(true);
+        return;
+      }
       refreshing = true;
       window.location.reload();
     };
@@ -24,18 +31,27 @@ export const SwUpdateBanner: React.FC<SwUpdateBannerProps> = ({ suppress }) => {
 
     let regRef: ServiceWorkerRegistration | null = null;
     navigator.serviceWorker
-      .register('./sw.js')
+      .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => {
         regRef = reg;
+        void reg.update();
         if (reg.waiting) {
-          setWaitingWorker(reg.waiting);
+          if (!suppressRef.current) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          } else {
+            setWaitingWorker(reg.waiting);
+          }
         }
         reg.addEventListener('updatefound', () => {
           const installing = reg.installing;
           if (!installing) return;
           installing.addEventListener('statechange', () => {
             if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-              setWaitingWorker(installing);
+              if (!suppressRef.current) {
+                installing.postMessage({ type: 'SKIP_WAITING' });
+              } else {
+                setWaitingWorker(installing);
+              }
             }
           });
         });
@@ -57,11 +73,15 @@ export const SwUpdateBanner: React.FC<SwUpdateBannerProps> = ({ suppress }) => {
     };
   }, []);
 
-  if (!waitingWorker || suppress) return null;
+  if (suppress || (!waitingWorker && !pendingReload)) return null;
 
   const handleApplyUpdate = () => {
     setUpdating(true);
-    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    if (waitingWorker) {
+      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
   };
 
   return (

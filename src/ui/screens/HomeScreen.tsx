@@ -13,7 +13,7 @@ import { ALL_ROLE_ORDER, ROLES } from '../../engine/roles';
 import type { RoleId } from '../../engine/types';
 import type { AppTheme, GroupStatsMap } from '../../storage/persistence';
 import { computeCumulativeTitles } from '../../storage/persistence';
-import { BookIcon, CloseIcon, CoffeeIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
+import { BookIcon, CloseIcon, CoffeeIcon, HelpCircleIcon, RoleCrest, SettingsIcon, TrophyIcon, UsersIcon } from '../icons/Icons';
 import { CumulativeTitlesModal } from '../components/CumulativeTitlesModal';
 import { HowToPlayModal } from '../components/HowToPlayModal';
 import { IosInstallHint } from '../components/IosInstallHint';
@@ -111,59 +111,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           }}
         >
           <div className="home-emblem-wrap">
-            <div
+            <img
+              src="./icon-192.png"
+              alt={APP_CONFIG.name}
+              width={104}
+              height={104}
+              draggable={false}
               style={{
-                position: 'relative',
-                width: 88,
-                height: 88,
-                borderRadius: 20,
-                backgroundColor: 'var(--bg-surface)',
-                border: '1px solid var(--brass-border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: 'var(--brass)',
+                display: 'block',
+                width: 104,
+                height: 104,
+                borderRadius: 24,
+                objectFit: 'cover',
               }}
-            >
-              <svg width="52" height="52" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-                {/* Fedora crown */}
-                <path
-                  d="M15.5 22L18 11.5C18.5 9.8 20.5 9.2 22.2 10.2L24 11.3L25.8 10.2C27.5 9.2 29.5 9.8 30 11.5L32.5 22"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                {/* Accent hat band */}
-                <path
-                  d="M16.1 19.6H31.9"
-                  stroke="var(--accent)"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                />
-                {/* Fedora brim */}
-                <path
-                  d="M8.5 23.2C14.5 21.4 33.5 21.4 39.5 23.2"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                />
-                {/* Shadowed face & suit collar */}
-                <path
-                  d="M15 38L19.5 29.5L24 35.5L28.5 29.5L33 38"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M24 35.5V39"
-                  stroke="var(--accent)"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </div>
+            />
           </div>
 
           <div className="stack-xs" style={{ alignItems: 'center' }}>
@@ -258,7 +219,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             className="btn btn-secondary btn-full"
             onClick={onOpenRooms}
           >
-            <UsersIcon size={18} />
+            <UsersIcon size={17} />
             <span>غرفة جماعية (كل لاعب بجواله)</span>
           </button>
 
@@ -278,29 +239,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               style={{ flex: 1, fontSize: 14, paddingInline: 12 }}
               onClick={() => setHowToPlayOpen(true)}
             >
+              <HelpCircleIcon size={17} />
               <span>كيف تلعب؟</span>
             </button>
           </div>
 
           <button
             type="button"
-            className="btn btn-ghost btn-full"
+            className="btn btn-ghost"
             style={{
-              minHeight: 40,
-              fontSize: 13,
+              alignSelf: 'center',
+              minHeight: 34,
+              paddingInline: 14,
+              fontSize: 12.5,
+              fontWeight: 500,
               color: 'var(--brass)',
-              borderColor: 'var(--brass-border)',
-              backgroundColor: 'var(--brass-soft)',
+              borderColor: 'transparent',
+              backgroundColor: 'transparent',
+              gap: 6,
             }}
             onClick={() => void openExternalUrl(KOFI_URL)}
           >
-            <CoffeeIcon size={16} />
+            <CoffeeIcon size={15} />
             <span>ادعم المطور عبر Ko-fi</span>
           </button>
 
           <p
             className="text-muted"
-            style={{ textAlign: 'center', margin: '8px 0 0' }}
+            style={{ textAlign: 'center', margin: '2px 0 0' }}
           >
             نسخة مفتوحة المصدر برخصة MIT — مجانية بالكامل وبلا إعلانات
           </p>

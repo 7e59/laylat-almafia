@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { playAlert, playConfirm, playCountdownTick } from '../../audio/soundEngine';
 import type { ChaosEvent, Player } from '../../engine/types';
 import { TopBar } from '../components/TopBar';
@@ -41,6 +41,26 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
   const [marks, setMarks] = useState<Record<string, SuspicionMark>>({});
   const [defenseTarget, setDefenseTarget] = useState<Player | null>(null);
   const [defenseRemaining, setDefenseRemaining] = useState(0);
+  const wasRunningBeforeDefenseRef = useRef(false);
+
+  const startDefense = (player: Player) => {
+    playConfirm();
+    if (!defenseTarget) {
+      wasRunningBeforeDefenseRef.current = running;
+      if (running) setRunning(false);
+    }
+    setDefenseTarget(player);
+    setDefenseRemaining(20);
+  };
+
+  const endDefense = () => {
+    setDefenseTarget(null);
+    setDefenseRemaining(0);
+    if (wasRunningBeforeDefenseRef.current && remaining > 0) {
+      setRunning(true);
+    }
+    wasRunningBeforeDefenseRef.current = false;
+  };
 
   useEffect(() => {
     if (!defenseTarget || defenseRemaining <= 0) return;
@@ -48,6 +68,10 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
       setDefenseRemaining((prev) => {
         if (prev <= 1) {
           playAlert();
+          if (wasRunningBeforeDefenseRef.current) {
+            setRunning(true);
+            wasRunningBeforeDefenseRef.current = false;
+          }
           return 0;
         }
         if (prev <= 6) {
@@ -112,7 +136,7 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
           </div>
           <h1 className="heading-xl">ناقشوا فيما بينكم</h1>
           <p className="text-secondary" style={{ margin: 0 }}>
-            من تعتقدون أنه المافيا؟ ({aliveCount} لاعبين أحياء)
+            من تعتقدون أنه المافيا؟ ({aliveCount} {aliveCount >= 11 ? 'لاعباً حياً' : 'لاعبين أحياء'})
           </p>
         </div>
 
@@ -136,17 +160,14 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
               </span>
             </div>
             <div className="row-center">
-              <span className="timer-value low tabular" dir="ltr" style={{ fontSize: 22 }}>
-                {defenseRemaining}s
+              <span className="timer-value low tabular" style={{ fontSize: 22 }}>
+                {defenseRemaining} ث
               </span>
               <button
                 type="button"
                 className="btn btn-ghost"
                 style={{ minHeight: 34, paddingInline: 10, fontSize: 12 }}
-                onClick={() => {
-                  setDefenseTarget(null);
-                  setDefenseRemaining(0);
-                }}
+                onClick={endDefense}
               >
                 إنهاء
               </button>
@@ -267,9 +288,7 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
                       style={{ minHeight: 30, paddingInline: 8, fontSize: 11 }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        playConfirm();
-                        setDefenseTarget(p);
-                        setDefenseRemaining(20);
+                        startDefense(p);
                       }}
                     >
                       دفاع 20ث

@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { computeRoundAwards } from './awards';
+import { validateSavedGame } from '../storage/persistence';
+import {
+  canConfirmModeratorInspect,
+  runNightStepAudioTransition,
+} from '../ui/screens/NightPhaseScreen';
+import { shareOrDownloadRecapCard } from '../utils/recapCard';
 import {
   assignPlayers,
   buildPrivateRoleForPlayer,
@@ -409,5 +416,238 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(savedNight.outcome.savedCount).toBe(1);
     expect(savedNight.players.filter((p) => p.alive)).toHaveLength(5);
     expect(savedNight.winner).toBeNull();
+  });
+
+  it('validateSavedGame يرفض الجولات القديمة أو التالفة ويقبل الجولة الصالحة بالإصدار المعتمد', () => {
+    // Legacy unversioned state must be rejected
+    expect(validateSavedGame({ phase: 'night', players: [] })).toBeNull();
+    // Wrong schemaVersion must be rejected
+    expect(
+      validateSavedGame({ schemaVersion: 1, savedAt: Date.now(), state: { phase: 'night', players: [] } })
+    ).toBeNull();
+    // Corrupt role must be rejected
+    expect(
+      validateSavedGame({
+        schemaVersion: 2,
+        savedAt: Date.now(),
+        state: {
+          phase: 'night',
+          players: [
+            { id: '1', name: 'أ', role: 'invalid_role', alive: true, seatNumber: 1 },
+            { id: '2', name: 'ب', role: 'citizen', alive: true, seatNumber: 2 },
+            { id: '3', name: 'ج', role: 'citizen', alive: true, seatNumber: 3 },
+            { id: '4', name: 'د', role: 'mafia', alive: true, seatNumber: 4 },
+          ],
+        },
+      })
+    ).toBeNull();
+
+    // Valid schemaVersion 2 state must pass and clamp out-of-bounds turn index safely
+    const valid = validateSavedGame({
+      schemaVersion: 2,
+      savedAt: Date.now(),
+      state: {
+        ...createInitialGameState(),
+        phase: 'night',
+        currentTurnIndex: 99,
+        players: [
+          makePlayer('p1', 'خالد', 'mafia', 1),
+          makePlayer('p2', 'فيصل', 'doctor', 2),
+          makePlayer('p3', 'عمر', 'detective', 3),
+          makePlayer('p4', 'سارة', 'citizen', 4),
+        ],
+      },
+    });
+    expect(valid).not.toBeNull();
+    expect(valid!.phase).toBe('night');
+    expect(valid!.currentTurnIndex).toBe(3);
+  });
+
+  it('الجاسوس والمحقق والمُخرِس والحارس لا يستهدفون أنفسهم ولا المافيا ولا يفحصون أكثر من لاعب بالليلة', () => {
+    const aliveIds = new Set(['spy1', 'mafia1', 'det1', 'muter1', 'bg1', 'cit1', 'cit2']);
+    const mafiaIds = new Set(['spy1', 'mafia1', 'muter1']);
+
+    // Spy cannot target self or any Mafia teammate, and max 1 target per night
+    expect(
+      sanitizeNightActionTargets({
+        step: 'spy',
+        rawTargets: ['spy1', 'mafia1', 'muter1', 'cit1', 'cit2'],
+        actorId: 'spy1',
+        maxKills: 2,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+      })
+    ).toEqual(['cit1']);
+
+    // Detective cannot target self and max 1 target per night
+    expect(
+      sanitizeNightActionTargets({
+        step: 'detective',
+        rawTargets: ['det1', 'mafia1', 'cit1'],
+        actorId: 'det1',
+        maxKills: 2,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+      })
+    ).toEqual(['mafia1']);
+
+    // Muter cannot target self
+    expect(
+      sanitizeNightActionTargets({
+        step: 'muter',
+        rawTargets: ['muter1', 'cit1', 'cit2'],
+        actorId: 'muter1',
+        maxKills: 2,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+      })
+    ).toEqual(['cit1']);
+
+    // Bodyguard cannot target self
+    expect(
+      sanitizeNightActionTargets({
+        step: 'bodyguard',
+        rawTargets: ['bg1', 'cit2', 'cit1'],
+        actorId: 'bg1',
+        maxKills: 2,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+      })
+    ).toEqual(['cit2']);
+  });
+
+  it('يُمنع تنفيذ فحص ثانٍ للمحقق أو الجاسوس أثناء الانتقال الصوتي (isTransitioning) أو بعد القفل', () => {
+    // Allowed only when not locked, not transitioning, and a target is selected
+    expect(canConfirmModeratorInspect(false, false, true)).toBe(true);
+    // Blocked when no target selected
+    expect(canConfirmModeratorInspect(false, false, false)).toBe(false);
+    // Blocked once already locked for this night
+    expect(canConfirmModeratorInspect(true, false, true)).toBe(false);
+    // Blocked during voice transition even if somehow unlocked
+    expect(canConfirmModeratorInspect(false, true, true)).toBe(false);
+    expect(canConfirmModeratorInspect(true, true, true)).toBe(false);
+  });
+
+  it('لقب الضحية الأولى يُمنح لأول لاعب أُقصي زمنياً حتى لو كان ترتيبه متأخراً في القائمة', () => {
+    const state: GameState = {
+      ...createInitialGameState(),
+      players: [
+        makePlayer('p1', 'لاعب 1', 'mafia', 1),
+        makePlayer('p2', 'لاعب 2', 'hunter', 2),
+        makePlayer('p3', 'لاعب 3', 'citizen', 3),
+        makePlayer('p4', 'لاعب 4', 'doctor', 4),
+        makePlayer('p5', 'لاعب 5', 'citizen', 5),
+      ],
+    };
+
+    // Night 1: Player 5 is killed FIRST
+    const afterNight = resolveNightPhase({
+      ...state,
+      nightActions: { mafiaTargets: ['p5'] },
+    });
+    expect(afterNight.players.find((p) => p.id === 'p5')?.eliminationOrder).toBe(1);
+
+    // Day 1: Hunter (p2) is voted out SECOND, then shoots Player 3 THIRD
+    const afterVote = resolveDayVotes(
+      { ...state, players: afterNight.players },
+      [{ voterId: 'group', targetId: 'p2', weight: 1 }],
+      true
+    );
+    expect(afterVote.players.find((p) => p.id === 'p2')?.eliminationOrder).toBe(2);
+
+    const afterHunter = resolveHunterRevenge(
+      { ...state, players: afterVote.players },
+      'p3'
+    );
+    expect(afterHunter.players.find((p) => p.id === 'p3')?.eliminationOrder).toBe(3);
+
+    const awards = computeRoundAwards(
+      afterHunter.players,
+      {
+        type: 'mafia',
+        title: 'فوز المافيا',
+        reason: 'انتهت الجولة',
+        winnerPlayerIds: ['p1'],
+      },
+      []
+    );
+    const firstVictimAward = awards.find((a) => a.title === 'الضحية الأولى');
+    expect(firstVictimAward?.playerName).toBe('لاعب 5');
+  });
+
+  it('خطوة المافيا تلغي تسلسل الاستيقاظ وتوقف الصوت وتشغّل mafia_sleep قبل الانتقال للطبيب', async () => {
+    const events: string[] = [];
+    await runNightStepAudioTransition({
+      stepId: 'mafia',
+      isVoiceAuto: true,
+      cancelWakeChain: () => events.push('cancel_wake'),
+      stopAudio: () => events.push('stop_audio'),
+      delayMs: 1,
+      playClip: async (clipId) => {
+        events.push(`play:${clipId}`);
+      },
+    });
+    expect(events).toEqual(['cancel_wake', 'stop_audio', 'play:mafia_sleep']);
+  });
+
+  it('مشاركة جريدة الفجر تتحول تلقائياً لتنزيل PNG عند فشل Web Share API', async () => {
+    const fakeBlob = new Blob(['png-bytes'], { type: 'image/png' });
+    let downloadedFilename = '';
+    const sampleParams = {
+      winner: {
+        type: 'citizens' as const,
+        title: 'فوز المواطنين',
+        reason: 'تم القضاء على المافيا',
+        winnerPlayerIds: ['p1'],
+      },
+      players: [makePlayer('p1', 'سارة', 'citizen', 1)],
+      roundsPlayed: 2,
+      awards: [],
+    };
+
+    const result = await shareOrDownloadRecapCard(sampleParams, {
+      generateBlob: async () => fakeBlob,
+      canShareFiles: () => true,
+      shareFile: async () => {
+        throw new Error('NotAllowedError');
+      },
+      downloadBlob: (_blob, filename) => {
+        downloadedFilename = filename;
+      },
+    });
+    expect(result).toBe('downloaded');
+    expect(downloadedFilename).toBe('laylat-almafia-dawn.png');
+
+    // User cancellation (AbortError) returns 'cancelled' without forcing download
+    let downloadCalledOnAbort = false;
+    const abortErr = Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+    const abortResult = await shareOrDownloadRecapCard(sampleParams, {
+      generateBlob: async () => fakeBlob,
+      canShareFiles: () => true,
+      shareFile: async () => {
+        throw abortErr;
+      },
+      downloadBlob: () => {
+        downloadCalledOnAbort = true;
+      },
+    });
+    expect(abortResult).toBe('cancelled');
+    expect(downloadCalledOnAbort).toBe(false);
   });
 });

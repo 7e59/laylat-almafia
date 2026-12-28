@@ -158,9 +158,14 @@ export const App: React.FC = () => {
     }
   }, [game]);
 
-  // Stop any playing narrator clip immediately on screen/phase transition
+  // Stop any playing narrator clip and auto scroll-to-top on screen/phase transition
   useEffect(() => {
     stopNarrator();
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
   }, [game.phase, roomMode.open]);
 
   // Keep screen awake during Night & Discussion phases

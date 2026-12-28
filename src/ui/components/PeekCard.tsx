@@ -11,8 +11,12 @@ interface PeekCardProps {
   onPeeked: () => void;
 }
 
-const MAX_DRAG = 370;
+const MAX_DRAG = 444;
 const PEEK_THRESHOLD = 85;
+const NOIR_ICON_SRC =
+  typeof window !== 'undefined'
+    ? new URL('icon-192.png', window.location.href).href
+    : './icon-192.png';
 
 export const PeekCard: React.FC<PeekCardProps> = ({
   player,
@@ -70,7 +74,7 @@ export const PeekCard: React.FC<PeekCardProps> = ({
 
   return (
     <div className="stack-md" style={{ alignItems: 'center', width: '100%' }}>
-      <div className="peek-stage">
+      <div className="peek-stage" style={{ overflow: 'hidden' }}>
         <div className="peek-under">
           <div className="peek-inner-frame" />
           <div
@@ -137,13 +141,22 @@ export const PeekCard: React.FC<PeekCardProps> = ({
           onPointerCancel={handlePointerUp}
           style={{
             transform: `translateY(${-offsetY}px)`,
+            opacity: offsetY > 260 ? Math.max(0, 1 - (offsetY - 260) / 140) : 1,
             transition: dragging
               ? 'none'
-              : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+              : 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease-out',
           }}
         >
           <div className="peek-inner-frame" />
-          <div className="row-between" style={{ width: '100%', color: 'var(--brass)', opacity: 0.78 }}>
+          <div
+            className="row-between"
+            style={{
+              width: '100%',
+              color: 'var(--brass)',
+              opacity: Math.max(0, 0.78 * (1 - offsetY / 40)),
+              transition: dragging ? 'none' : 'opacity 160ms ease-out',
+            }}
+          >
             <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
               مقعد {player.seatNumber}
             </span>
@@ -160,47 +173,24 @@ export const PeekCard: React.FC<PeekCardProps> = ({
               gap: 16,
             }}
           >
-            <svg
-              width="92"
-              height="92"
-              viewBox="0 0 48 48"
-              fill="none"
-              aria-hidden="true"
-              style={{ color: 'var(--brass)' }}
-            >
-              <path
-                d="M15.5 22L18 11.5C18.5 9.8 20.5 9.2 22.2 10.2L24 11.3L25.8 10.2C27.5 9.2 29.5 9.8 30 11.5L32.5 22"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M16.1 19.6H31.9"
-                stroke="var(--accent)"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <path
-                d="M8.5 23.2C14.5 21.4 33.5 21.4 39.5 23.2"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-              <path
-                d="M15 38L19.5 29.5L24 35.5L28.5 29.5L33 38"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M24 35.5V39"
-                stroke="var(--accent)"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-            </svg>
+            <img
+              src={NOIR_ICON_SRC}
+              alt="ليلة المافيا"
+              width={96}
+              height={96}
+              loading="eager"
+              decoding="sync"
+              draggable={false}
+              style={{
+                display: 'block',
+                width: 96,
+                height: 96,
+                borderRadius: 22,
+                objectFit: 'cover',
+                opacity: Math.max(0, 1 - offsetY / 180),
+                transition: dragging ? 'none' : 'opacity 180ms ease-out',
+              }}
+            />
             <div style={{ textAlign: 'center' }}>
               <div className="text-muted" style={{ marginBottom: 4 }}>
                 دور اللاعب

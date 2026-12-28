@@ -47,9 +47,60 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
   const [unlocked, setUnlocked] = useState(false);
   const [selected, setSelected] = useState<string | 'skip' | null>(null);
   const [hunterTarget, setHunterTarget] = useState<string | null>(null);
+  const [confirmedHunterTargetId, setConfirmedHunterTargetId] = useState<string | null>(null);
 
   if (mode === 'hunter_revenge' && pendingHunterId) {
     const hunter = players.find((p) => p.id === pendingHunterId);
+    const shotPlayer = confirmedHunterTargetId
+      ? players.find((p) => p.id === confirmedHunterTargetId)
+      : null;
+
+    if (shotPlayer) {
+      const shotRole = ROLES[shotPlayer.role];
+      return (
+        <>
+          <TopBar title="نتيجة انتقام الصياد" onExit={onExit} />
+          <main
+            className="screen"
+            style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}
+          >
+            <div className="surface-card accent-tint stack-sm" style={{ width: '100%', padding: 24, alignItems: 'center' }}>
+              <div style={{ color: '#e46b6b' }}>
+                <RoleCrest role="hunter" size={34} />
+              </div>
+              <h1 className="heading-xl" style={{ fontSize: 24 }}>
+                انتقم الصياد وأقصى <bdi>{shotPlayer.name}</bdi>
+              </h1>
+              {settings.revealEliminatedRole && (
+                <span className={`team-tag ${shotRole.team}`}>
+                  دوره كان: {shotRole.name}
+                </span>
+              )}
+              <p className="text-secondary" style={{ margin: 0 }}>
+                أطلق الصياد <bdi>{hunter?.name}</bdi> طلقته الأخيرة قبل مغادرة اللعبة
+              </p>
+            </div>
+
+            <div className="screen-footer" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-full"
+                onClick={() => {
+                  playConfirm();
+                  const target = shotPlayer.id;
+                  setConfirmedHunterTargetId(null);
+                  setHunterTarget(null);
+                  onHunterShoot(target);
+                }}
+              >
+                متابعة لليل التالي
+              </button>
+            </div>
+          </main>
+        </>
+      );
+    }
+
     return (
       <>
         <TopBar title="انتقام الصياد" onExit={onExit} />
@@ -92,9 +143,7 @@ export const VotingScreen: React.FC<VotingScreenProps> = ({
               onClick={() => {
                 if (hunterTarget) {
                   playConfirm();
-                  const target = hunterTarget;
-                  setHunterTarget(null);
-                  onHunterShoot(target);
+                  setConfirmedHunterTargetId(hunterTarget);
                 }
               }}
             >

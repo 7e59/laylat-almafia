@@ -38,6 +38,10 @@ const DISCUSSION_OPTIONS = [
   { label: '5 دقائق', seconds: 300 },
 ];
 
+function formatPlayersCount(count: number): string {
+  return count >= 11 ? `${count} لاعباً` : `${count} لاعبين`;
+}
+
 export const SetupScreen: React.FC<SetupScreenProps> = ({
   settings,
   onChange,
@@ -148,7 +152,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
         <section className="stack-sm">
           <div className="row-between">
             <h2 className="section-label">عدد اللاعبين</h2>
-            <span className="text-muted tabular">{settings.playerCount} لاعبين</span>
+            <span className="text-muted tabular">{formatPlayersCount(settings.playerCount)}</span>
           </div>
 
           <div className="surface-card stack-sm">
@@ -249,7 +253,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 onChange(computeAutoBalancedSettings(settings));
                 setDisabledHint(null);
                 setAutoBalanceHint(
-                  `تم توزيع الأدوار بتوازن تلقائي لـ ${settings.playerCount} لاعبين`
+                  `تم توزيع الأدوار بتوازن تلقائي لـ ${formatPlayersCount(settings.playerCount)}`
                 );
                 window.setTimeout(() => setAutoBalanceHint(null), 2600);
               }}

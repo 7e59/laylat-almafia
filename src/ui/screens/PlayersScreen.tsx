@@ -36,17 +36,28 @@ export const PlayersScreen: React.FC<PlayersScreenProps> = ({
   const [saveOpen, setSaveOpen] = useState(false);
   const [groupTitle, setGroupTitle] = useState('');
   const [titlesOpen, setTitlesOpen] = useState(false);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [groupNotice, setGroupNotice] = useState<string | null>(null);
+
+  const showGroupNotice = (msg: string) => {
+    setGroupNotice(msg);
+    window.setTimeout(() => {
+      setGroupNotice((cur) => (cur === msg ? null : cur));
+    }, 2400);
+  };
 
   const isDefaultName = (val: string) =>
     val.trim() === '' || /^لاعب\s+\d+$/.test(val.trim());
   const customCount = names.filter((n) => !isDefaultName(n)).length;
 
   const handleSaveSubmit = () => {
-    if (!groupTitle.trim()) return;
-    onSaveGroup(groupTitle.trim());
+    const clean = groupTitle.trim();
+    if (!clean) return;
+    onSaveGroup(clean);
     playConfirm();
     setGroupTitle('');
     setSaveOpen(false);
+    showGroupNotice(`تم حفظ مجموعة «${clean}»`);
   };
 
   return (
@@ -121,49 +132,94 @@ export const PlayersScreen: React.FC<PlayersScreenProps> = ({
 
         {groups.length > 0 && (
           <section className="stack-xs">
-            <span className="text-muted">المجموعات المحفوظة</span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {groups.map((grp) => (
-                <div
-                  key={grp.id}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    backgroundColor: 'var(--bg-surface)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-control)',
-                    paddingInline: 10,
-                    height: 36,
-                  }}
-                >
-                  <button
-                    type="button"
-                    style={{ fontSize: 14, color: 'var(--text-primary)' }}
-                    onClick={() => {
-                      playConfirm();
-                      onLoadGroup(grp);
-                    }}
-                  >
-                    <bdi>{grp.name}</bdi>{' '}
-                    <span className="text-muted tabular">({grp.names.length})</span>
-                  </button>
-                  <button
-                    type="button"
+            <div className="row-between">
+              <span className="text-muted">المجموعات المحفوظة</span>
+              {groupNotice && (
+                <span role="status" style={{ fontSize: 12, color: 'var(--brass)', fontWeight: 500 }}>
+                  {groupNotice}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              {groups.map((grp) => {
+                const isActive = activeGroupId === grp.id;
+                return (
+                  <div
+                    key={grp.id}
                     style={{
-                      color: 'var(--text-muted)',
                       display: 'inline-flex',
-                      padding: 4,
+                      alignItems: 'center',
+                      gap: 10,
+                      backgroundColor: isActive ? 'var(--brass-soft)' : 'var(--bg-surface)',
+                      border: `1px solid ${isActive ? 'var(--brass-border)' : 'var(--border-strong)'}`,
+                      borderRadius: 999,
+                      paddingInlineStart: 14,
+                      paddingInlineEnd: 8,
+                      height: 38,
                     }}
-                    aria-label={`حذف مجموعة ${grp.name}`}
-                    onClick={() => onDeleteGroup(grp.id)}
                   >
-                    <TrashIcon size={14} />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: isActive ? 600 : 500,
+                        color: isActive ? 'var(--brass)' : 'var(--text-primary)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                      onClick={() => {
+                        playConfirm();
+                        setActiveGroupId(grp.id);
+                        onLoadGroup(grp);
+                        showGroupNotice(`تم تحميل مجموعة «${grp.name}»`);
+                      }}
+                    >
+                      <bdi>{grp.name}</bdi>
+                      <span className="text-muted tabular" style={{ fontSize: 12 }}>
+                        ({grp.names.length})
+                      </span>
+                    </button>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 1,
+                        height: 16,
+                        backgroundColor: 'var(--border-subtle)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      style={{
+                        color: 'var(--text-muted)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 26,
+                        height: 26,
+                        borderRadius: 13,
+                      }}
+                      aria-label={`حذف مجموعة ${grp.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (activeGroupId === grp.id) setActiveGroupId(null);
+                        onDeleteGroup(grp.id);
+                        showGroupNotice(`تم حذف مجموعة «${grp.name}»`);
+                      }}
+                    >
+                      <TrashIcon size={14} />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </section>
+        )}
+
+        {groups.length === 0 && groupNotice && (
+          <span role="status" style={{ fontSize: 12, color: 'var(--brass)', fontWeight: 500 }}>
+            {groupNotice}
+          </span>
         )}
 
         <div className="stack-sm">

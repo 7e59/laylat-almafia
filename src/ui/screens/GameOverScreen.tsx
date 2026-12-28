@@ -34,6 +34,7 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
   onEditSettings,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [sharingCard, setSharingCard] = useState(false);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [titlesOpen, setTitlesOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
@@ -45,23 +46,33 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
   const awards = computeRoundAwards(players, winner, history);
 
   const handleShareCard = async () => {
-    setShareStatus('جاري تجهيز البطاقة…');
-    const result = await shareOrDownloadRecapCard({
-      winner,
-      players,
-      roundsPlayed,
-      awards,
-    });
-    playConfirm();
-    if (result === 'shared') {
-      setShareStatus('تمت مشاركة بطاقة النتيجة');
-    } else if (result === 'downloaded') {
-      setShareStatus('تم حفظ صورة النتيجة PNG');
-    } else {
-      await handleCopySummary();
-      setShareStatus('تم نسخ الملخص النصي');
+    if (sharingCard) return;
+    setSharingCard(true);
+    setShareStatus('جاري تجهيز الصورة…');
+    try {
+      const result = await shareOrDownloadRecapCard({
+        winner,
+        players,
+        roundsPlayed,
+        awards,
+      });
+      if (result === 'shared') {
+        playConfirm();
+        setShareStatus('تمت مشاركة جريدة الفجر');
+      } else if (result === 'downloaded') {
+        playConfirm();
+        setShareStatus('تم حفظ صورة جريدة الفجر');
+      } else if (result === 'cancelled') {
+        setShareStatus(null);
+      } else {
+        setShareStatus('تعذّر تجهيز صورة جريدة الفجر — جرّب النسخ النصي');
+      }
+      if (result !== 'cancelled') {
+        window.setTimeout(() => setShareStatus(null), 3200);
+      }
+    } finally {
+      setSharingCard(false);
     }
-    window.setTimeout(() => setShareStatus(null), 2800);
   };
 
   const handleCopySummary = async () => {
@@ -289,23 +300,9 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           </section>
         )}
 
-        <div className="screen-footer">
-          <button
-            type="button"
-            className="btn btn-primary btn-full"
-            onClick={handleShareCard}
-          >
-            <ShareIcon size={18} />
-            <span>{shareStatus ?? 'مشاركة جريدة الفجر (واتساب / صورة)'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-full"
-            onClick={onPlayAgainSameNames}
-          >
-            لعب جولة جديدة بنفس الأسماء
-          </button>
-          <div className="row-between">
+        {/* Secondary Actions inside scrollable content to maximize reading space */}
+        <section className="stack-xs" style={{ paddingTop: 4 }}>
+          <div className="row-between" style={{ gap: 8 }}>
             <button
               type="button"
               className="btn btn-ghost"
@@ -325,18 +322,60 @@ export const GameOverScreen: React.FC<GameOverScreenProps> = ({
           </div>
           <button
             type="button"
-            className="btn btn-ghost btn-full"
+            className="btn btn-ghost"
             style={{
-              minHeight: 38,
+              alignSelf: 'center',
+              minHeight: 36,
+              paddingInline: 14,
               fontSize: 13,
-              color: 'var(--text-secondary)',
-              borderColor: 'var(--border-subtle)',
+              color: 'var(--brass)',
+              borderColor: 'transparent',
+              backgroundColor: 'transparent',
+              gap: 6,
             }}
             onClick={() => void openExternalUrl(KOFI_URL)}
           >
             <CoffeeIcon size={15} />
             <span>أعجبتك اللعبة؟ ادعم المطور</span>
           </button>
+        </section>
+
+        {/* Compact single-row sticky footer */}
+        <div className="screen-footer">
+          {shareStatus && !sharingCard && (
+            <div
+              role="status"
+              className="text-muted"
+              style={{
+                textAlign: 'center',
+                fontSize: 12.5,
+                color: 'var(--brass)',
+                paddingBottom: 2,
+              }}
+            >
+              {shareStatus}
+            </div>
+          )}
+          <div className="row-between" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ flex: 1.25, minHeight: 46, fontSize: 14, paddingInline: 12 }}
+              disabled={sharingCard}
+              onClick={handleShareCard}
+            >
+              <ShareIcon size={17} />
+              <span>{sharingCard ? 'جاري تجهيز الصورة…' : 'مشاركة جريدة الفجر'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ flex: 1, minHeight: 46, fontSize: 14, paddingInline: 12 }}
+              onClick={onPlayAgainSameNames}
+            >
+              جولة جديدة
+            </button>
+          </div>
         </div>
       </main>
 

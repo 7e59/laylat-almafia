@@ -75,6 +75,7 @@ export interface Player {
   role: RoleId;
   alive: boolean;
   eliminatedRound?: number;
+  eliminationOrder?: number;
   eliminatedReason?:
     | 'night_kill'
     | 'serial_killer_kill'

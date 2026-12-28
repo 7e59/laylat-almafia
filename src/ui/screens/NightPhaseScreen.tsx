@@ -63,6 +63,41 @@ interface ModeratorStep {
   optional?: boolean;
 }
 
+/**
+ * Guard helper: prevents confirming a Spy/Detective inspection if already locked
+ * for the current night step or while the voice narrator is transitioning.
+ */
+export function canConfirmModeratorInspect(
+  locked: boolean,
+  isTransitioning: boolean,
+  hasTarget: boolean
+): boolean {
+  return !locked && !isTransitioning && hasTarget;
+}
+
+/**
+ * Unified voice transition helper for EVERY night step (including Mafia on step 0):
+ * cancels any in-flight intro/wake chain, stops audio cleanly, pauses ~150ms,
+ * then plays `<stepId>_sleep` before advancing.
+ */
+export async function runNightStepAudioTransition(params: {
+  stepId: string;
+  isVoiceAuto: boolean;
+  cancelWakeChain: () => void;
+  stopAudio: () => void;
+  playClip: (clipId: NarratorClipId) => Promise<void>;
+  delayMs?: number;
+}): Promise<void> {
+  const { stepId, isVoiceAuto, cancelWakeChain, stopAudio, playClip, delayMs = 150 } = params;
+  cancelWakeChain();
+  stopAudio();
+  if (!isVoiceAuto) return;
+  if (delayMs > 0) {
+    await new Promise<void>((r) => setTimeout(r, delayMs));
+  }
+  await playClip(`${stepId}_sleep` as NarratorClipId);
+}
+
 export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   round,
   settings,
@@ -164,7 +199,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         id: 'detective',
         roleId: 'detective',
         title: 'استيقاظ المحقق',
-        script: ROLES.detective.moderatorScript ?? '',
+        script:
+          settings.nightMode === 'voice_auto'
+            ? 'يستيقظ المحقق ويختار لاعباً للتحقيق في هويته، وتظهر له النتيجة مباشرة على الشاشة إن كان خطراً أم بريئاً.'
+            : ROLES.detective.moderatorScript ?? '',
         actorNames: detective.name,
       });
     }
@@ -181,7 +219,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
       });
     }
     return steps;
-  }, [alivePlayers, round]);
+  }, [alivePlayers, round, settings.nightMode]);
 
   const [modStepIdx, setModStepIdx] = useState(0);
   const [modActions, setModActions] = useState<NightActionState>({
@@ -189,9 +227,11 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
   });
   const [modGamblerTarget, setModGamblerTarget] = useState<string | undefined>();
   const [modDetectiveHint, setModDetectiveHint] = useState<string | null>(null);
+  const [modInspectLocked, setModInspectLocked] = useState(false);
   const [modRolesRefOpen, setModRolesRefOpen] = useState(false);
   const [advancingModStep, setAdvancingModStep] = useState(false);
   const advancingModRef = useRef(false);
+  const stepVoiceCancelRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
 
   const isVoiceAuto = settings.nightMode === 'voice_auto';
@@ -216,14 +256,34 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     setModStepIdx(0);
     setModActions({ mafiaTargets: [] });
     setModDetectiveHint(null);
+    setModInspectLocked(false);
     setAdvancingModStep(false);
     advancingModRef.current = false;
   }, [round]);
+
+  // Reset inspect lock & hint ONLY when the active step actually changes (never during audio transition)
+  useEffect(() => {
+    setModDetectiveHint(null);
+    setModInspectLocked(false);
+  }, [safeModStepIdx, round]);
+
+  // Auto scroll-to-top whenever the active night step or turn changes
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  }, [safeModStepIdx, currentAliveIndex, round]);
 
   // Auto-play Arabic noir voice clips when nightMode === 'voice_auto'
   useEffect(() => {
     if (!isVoiceAuto || !currentModStep) return;
     let cancelled = false;
+    const cancelChain = () => {
+      cancelled = true;
+    };
+    stepVoiceCancelRef.current = cancelChain;
     const playStepVoice = async () => {
       if (safeModStepIdx === 0) {
         await playNarratorClip('night_start');
@@ -234,6 +294,9 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     void playStepVoice();
     return () => {
       cancelled = true;
+      if (stepVoiceCancelRef.current === cancelChain) {
+        stepVoiceCancelRef.current = null;
+      }
       stopNarrator();
     };
   }, [isVoiceAuto, safeModStepIdx, currentModStep?.id, round]);
@@ -292,18 +355,24 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
       advancingModRef.current = true;
       setAdvancingModStep(true);
       playConfirm();
-      stopNarrator();
-      setModDetectiveHint(null);
       try {
-        if (isVoiceAuto && step) {
-          await playNarratorClip(`${step.id}_sleep` as NarratorClipId);
+        if (step) {
+          await runNightStepAudioTransition({
+            stepId: step.id,
+            isVoiceAuto,
+            cancelWakeChain: () => {
+              stepVoiceCancelRef.current?.();
+              stepVoiceCancelRef.current = null;
+            },
+            stopAudio: stopNarrator,
+            playClip: playNarratorClip,
+            delayMs: 150,
+          });
         }
         if (!mountedRef.current) return;
         if (isLastStep) {
-          if (isVoiceAuto) {
-            await playNarratorClip('morning_wake');
-          }
-          if (!mountedRef.current) return;
+          // Immediately transition to Dawn screen BEFORE playing "morning_wake"
+          // so players never open their eyes while the last night role screen is visible
           onCompleteModeratorNight(modActions, modGamblerTarget);
         } else {
           setModStepIdx((i) => Math.min(i + 1, moderatorSteps.length - 1));
@@ -337,9 +406,21 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     }
 
     const stepCandidates =
-      step.id === 'mafia'
+      step.id === 'mafia' || step.id === 'spy'
         ? nonMafiaAlive
+        : step.id === 'detective'
+        ? alivePlayers.filter((p) => p.role !== 'detective')
+        : step.id === 'muter'
+        ? alivePlayers.filter((p) => p.role !== 'muter')
+        : step.id === 'bodyguard'
+        ? alivePlayers.filter((p) => p.role !== 'bodyguard')
+        : step.id === 'serial_killer'
+        ? alivePlayers.filter((p) => p.role !== 'serial_killer')
+        : step.id === 'gambler'
+        ? alivePlayers.filter((p) => p.role !== 'gambler')
         : alivePlayers;
+
+    const isInspectStep = step.id === 'spy' || step.id === 'detective';
 
     const currentSingleSelection =
       step.id === 'spy'
@@ -361,13 +442,9 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         : undefined;
 
     const handleSelectSingleMod = (id: string) => {
+      if (advancingModStep || (isInspectStep && modInspectLocked)) return;
       if (step.id === 'spy') {
         setModActions((prev) => ({ ...prev, spyChoice: 'spy', spyTargetId: id }));
-        const target = players.find((p) => p.id === id);
-        if (target) {
-          const res = inspectPlayerForSpy(target);
-          setModDetectiveHint(`دور ${target.name} للجاسوس: ${res.roleName} (${res.teamLabel})`);
-        }
       } else if (step.id === 'silencer') {
         setModActions((prev) => ({ ...prev, silencerTargetId: id }));
       } else if (step.id === 'muter') {
@@ -380,20 +457,36 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         setModActions((prev) => ({ ...prev, bodyguardTargetId: id }));
       } else if (step.id === 'detective') {
         setModActions((prev) => ({ ...prev, detectiveTargetId: id }));
-        const target = players.find((p) => p.id === id);
-        if (target) {
-          const res = inspectPlayerForDetective(target);
-          setModDetectiveHint(`نتيجة الفحص للراوي: ${target.name} ← ${res.label}`);
-        }
       } else if (step.id === 'gambler') {
         setModGamblerTarget(id);
       }
+    };
+
+    const handleConfirmModInspect = () => {
+      if (!canConfirmModeratorInspect(modInspectLocked, advancingModStep, Boolean(currentSingleSelection))) {
+        return;
+      }
+      const target = players.find((p) => p.id === currentSingleSelection);
+      if (!target) return;
+      playConfirm();
+      if (step.id === 'spy') {
+        const res = inspectPlayerForSpy(target);
+        setModDetectiveHint(`دور ${target.name} للجاسوس: ${res.roleName} (${res.teamLabel})`);
+      } else if (step.id === 'detective') {
+        const res = inspectPlayerForDetective(target);
+        setModDetectiveHint(
+          `${isVoiceAuto ? 'نتيجة الفحص' : 'نتيجة الفحص للراوي'}: ${target.name} ← ${res.label}`
+        );
+      }
+      setModInspectLocked(true);
     };
 
     const canAdvance =
       step.optional ||
       (step.id === 'mafia'
         ? modActions.mafiaTargets.length > 0
+        : isInspectStep
+        ? modInspectLocked
         : Boolean(currentSingleSelection));
 
     return (
@@ -430,25 +523,37 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                   <bdi>{step.actorNames}</bdi>
                 </strong>
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ minHeight: 32, paddingInline: 10, fontSize: 12 }}
-                onClick={() => setModRolesRefOpen(true)}
-              >
-                <EyeIcon size={14} />
-                <span>مرجع الأدوار</span>
-              </button>
+              {!isVoiceAuto && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ minHeight: 32, paddingInline: 10, fontSize: 12 }}
+                  onClick={() => setModRolesRefOpen(true)}
+                >
+                  <EyeIcon size={14} />
+                  <span>مرجع الأدوار</span>
+                </button>
+              )}
             </div>
           </div>
 
           {modDetectiveHint && (
-            <div className="surface-card elevated" style={{ textAlign: 'center' }}>
+            <div className="surface-card elevated stack-xs" style={{ textAlign: 'center' }}>
               <span style={{ fontWeight: 600 }}>{modDetectiveHint}</span>
+              <span className="text-muted" style={{ fontSize: 12 }}>
+                تم قفل الفحص لهذه الليلة
+              </span>
             </div>
           )}
 
-          <div className="stack-xs">
+          <div
+            className="stack-xs"
+            style={
+              advancingModStep
+                ? { pointerEvents: 'none', opacity: 0.6 }
+                : undefined
+            }
+          >
             {stepCandidates.map((p) => {
               const isSelected =
                 step.id === 'mafia'
@@ -461,8 +566,8 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                   (!settings.allowDoctorSelfSave && p.role === 'doctor'));
               const muterBlocked =
                 step.id === 'muter' && lastMutedTargetId === p.id;
-              const skSelf = step.id === 'serial_killer' && p.role === 'serial_killer';
-              const blocked = doctorBlocked || muterBlocked || skSelf;
+              const inspectLockedRow = isInspectStep && modInspectLocked;
+              const blocked = doctorBlocked || muterBlocked || inspectLockedRow || advancingModStep;
               return (
                 <button
                   key={p.id}
@@ -492,9 +597,19 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
           </div>
 
           <div className="screen-footer">
+            {isInspectStep && !modInspectLocked && (
+              <button
+                type="button"
+                className="btn btn-primary btn-full"
+                disabled={!canConfirmModeratorInspect(modInspectLocked, advancingModStep, Boolean(currentSingleSelection))}
+                onClick={handleConfirmModInspect}
+              >
+                {step.id === 'spy' ? 'تأكيد التجسس وكشف الدور' : 'تأكيد الفحص'}
+              </button>
+            )}
             <button
               type="button"
-              className="btn btn-primary btn-full"
+              className={`btn ${isInspectStep && !modInspectLocked ? 'btn-secondary' : 'btn-primary'} btn-full`}
               disabled={!canAdvance || advancingModStep}
               onClick={advanceModStep}
             >
@@ -1063,9 +1178,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                     </div>
 
                     <div className="stack-xs">
-                      {alivePlayers
-                        .filter((p) => p.id !== currentPlayer.id)
-                        .map((p) => (
+                      {nonMafiaAlive.map((p) => (
                           <button
                             key={p.id}
                             type="button"
@@ -1089,7 +1202,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                         disabled={!singleTarget}
                         onClick={handleSpyInspect}
                       >
-                        كشف الهوية
+                        تأكيد التجسس وكشف الدور
                       </button>
                     </div>
                   </>
@@ -1389,7 +1502,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                     disabled={!singleTarget}
                     onClick={handleDetectiveInspect}
                   >
-                    فحص الهوية
+                    تأكيد الفحص
                   </button>
                 </div>
               </>

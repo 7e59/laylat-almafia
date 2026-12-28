@@ -350,11 +350,19 @@ export const RoleCrest: React.FC<{ role: RoleId; size?: number }> = ({
 };
 
 export const CoffeeIcon: React.FC<IconProps> = ({ size = 16, className }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" className={className} {...baseProps}>
+  <svg {...baseProps(size, className)}>
     <path d="M17 8h1a4 4 0 0 1 0 8h-1" />
     <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z" />
     <path d="M6 2v3" />
     <path d="M10 2v3" />
     <path d="M14 2v3" />
+  </svg>
+);
+
+export const HelpCircleIcon: React.FC<IconProps> = ({ size = 17, className }) => (
+  <svg {...baseProps(size, className)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.9c0 1.6-2.3 2.1-2.3 3.4" />
+    <circle cx="12" cy="17.2" r="0.6" fill="currentColor" stroke="none" />
   </svg>
 );

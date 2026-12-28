@@ -50,9 +50,9 @@ export function createHostRoom(callbacks: {
     if (!openedOnce && !hostDestroyed) {
       hostDestroyed = true;
       client.destroy();
-      callbacks.onError('تعذّر فتح الغرفة خلال المهلة المحددة — تأكد من الاتصال بالإنترنت وحاول مجدداً');
+      callbacks.onError('تعذّر الاتصال — تعذّر فتح الغرفة، تأكد من الاتصال بالإنترنت وحاول مجدداً');
     }
-  }, 12000);
+  }, 9500);
 
   const clearOpenGuard = () => {
     if (openGuardTimer !== null) {
@@ -227,18 +227,18 @@ export function joinHostRoom(
         // Re-sync after a transient disconnect so we get latest state & private/ghost data
         timers.push(window.setTimeout(sendJoinPacket, 250));
       } else {
-        for (const delay of [200, 1500, 3000, 5000, 7500, 10000]) {
+        for (const delay of [200, 1200, 2600, 4400, 6400, 8200]) {
           timers.push(window.setTimeout(sendJoinPacket, delay));
         }
         timers.push(
           window.setTimeout(() => {
             if (!joined && !destroyed) {
               callbacks.onError(
-                'لم يتم العثور على الغرفة — تأكد من الرمز وأن شاشة المضيف مفتوحة على الغرفة'
+                'تعذّر الاتصال — تأكد أن المضيف فتح الغرفة وأن الرمز صحيح'
               );
               client.destroy();
             }
-          }, 12000)
+          }, 9500)
         );
       }
     },

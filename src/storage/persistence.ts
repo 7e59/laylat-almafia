@@ -1,5 +1,5 @@
-import { createDefaultSettings, sanitizeSettings } from '../engine/gameEngine';
-import { isMafiaTeam } from '../engine/roles';
+import { createDefaultSettings, createEmptyNightActions, sanitizeSettings } from '../engine/gameEngine';
+import { isMafiaTeam, ROLES } from '../engine/roles';
 import type {
   AppThemeId,
   GameSettings,
@@ -14,6 +14,7 @@ const NAMES_KEY = 'laylat_almafia_names_v1';
 const GROUPS_KEY = 'laylat_almafia_groups_v1';
 const TITLES_STATS_KEY = 'laylat_almafia_titles_stats_v1';
 const ACTIVE_GAME_KEY = 'laylat_almafia_active_game_v1';
+const ACTIVE_GAME_SCHEMA_VERSION = 2;
 const THEME_KEY = 'laylat_almafia_theme_v2';
 
 export type AppTheme = AppThemeId;
@@ -296,20 +297,107 @@ export function resetGroupStats(): GroupStatsMap {
   return {};
 }
 
-/* Auto-Resume Active Local Match */
+/* Auto-Resume Active Local Match with Schema Validation */
+const RESUMABLE_PHASES = new Set<GameState['phase']>([
+  'seating',
+  'role_reveal',
+  'night',
+  'night_result',
+  'discussion',
+  'voting',
+  'vote_result',
+  'hunter_revenge',
+]);
+
+interface PersistedActiveGameEnvelope {
+  schemaVersion: number;
+  savedAt: number;
+  state: GameState;
+}
+
+export function validateSavedGame(raw: unknown): GameState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const env = raw as Partial<PersistedActiveGameEnvelope>;
+  if (env.schemaVersion !== ACTIVE_GAME_SCHEMA_VERSION || !env.state || typeof env.state !== 'object') {
+    return null;
+  }
+  const st = env.state as Partial<GameState>;
+  if (!st.phase || !RESUMABLE_PHASES.has(st.phase)) return null;
+  if (!Array.isArray(st.players) || st.players.length < 4 || st.players.length > 20) {
+    return null;
+  }
+  const validPlayers = st.players.every(
+    (p) =>
+      p &&
+      typeof p === 'object' &&
+      typeof p.id === 'string' &&
+      typeof p.name === 'string' &&
+      typeof p.alive === 'boolean' &&
+      typeof p.role === 'string' &&
+      p.role in ROLES
+  );
+  if (!validPlayers) return null;
+  if (st.phase === 'night_result' && !st.lastNightOutcome) return null;
+  if (st.phase === 'vote_result' && !st.lastVoteOutcome) return null;
+  if (st.phase === 'hunter_revenge' && !st.pendingHunterId) return null;
+
+  const defaults = createDefaultSettings();
+  const safeSettings = sanitizeSettings({
+    ...defaults,
+    ...(st.settings ?? {}),
+    specialRoles: {
+      ...defaults.specialRoles,
+      ...(st.settings?.specialRoles ?? {}),
+    },
+  });
+
+  const aliveCount = st.players.filter((p) => p.alive).length;
+  if (aliveCount === 0) return null;
+
+  const safeTurnIdx =
+    typeof st.currentTurnIndex === 'number' &&
+    Number.isInteger(st.currentTurnIndex) &&
+    st.currentTurnIndex >= 0
+      ? Math.min(
+          st.currentTurnIndex,
+          st.phase === 'role_reveal' ? st.players.length - 1 : aliveCount - 1
+        )
+      : 0;
+
+  return {
+    phase: st.phase,
+    round: typeof st.round === 'number' && st.round >= 1 ? st.round : 1,
+    settings: safeSettings,
+    players: st.players,
+    currentTurnIndex: safeTurnIdx,
+    nightActions: st.nightActions ?? createEmptyNightActions(),
+    lastDoctorTargetId: st.lastDoctorTargetId ?? null,
+    lastMutedTargetId: st.lastMutedTargetId ?? null,
+    mutedPlayerIdToday: st.mutedPlayerIdToday ?? null,
+    activeChaosEvent: st.activeChaosEvent ?? null,
+    lastNightOutcome: st.lastNightOutcome ?? null,
+    dayVotes: Array.isArray(st.dayVotes) ? st.dayVotes : [],
+    runoffCandidateIds: Array.isArray(st.runoffCandidateIds) ? st.runoffCandidateIds : null,
+    lastVoteOutcome: st.lastVoteOutcome ?? null,
+    pendingHunterId: st.pendingHunterId ?? null,
+    history: Array.isArray(st.history) ? st.history : [],
+    correctMafiaVoterIds: Array.isArray(st.correctMafiaVoterIds) ? st.correctMafiaVoterIds : [],
+    winner: st.winner ?? null,
+  };
+}
+
 export function saveActiveLocalGame(state: GameState | null): void {
   try {
-    if (
-      !state ||
-      state.phase === 'home' ||
-      state.phase === 'setup' ||
-      state.phase === 'players' ||
-      state.phase === 'game_over'
-    ) {
+    if (!state || !RESUMABLE_PHASES.has(state.phase)) {
       localStorage.removeItem(ACTIVE_GAME_KEY);
       return;
     }
-    localStorage.setItem(ACTIVE_GAME_KEY, JSON.stringify(state));
+    const envelope: PersistedActiveGameEnvelope = {
+      schemaVersion: ACTIVE_GAME_SCHEMA_VERSION,
+      savedAt: Date.now(),
+      state,
+    };
+    localStorage.setItem(ACTIVE_GAME_KEY, JSON.stringify(envelope));
   } catch {
     // ignore
   }
@@ -319,12 +407,19 @@ export function loadActiveLocalGame(): GameState | null {
   try {
     const raw = localStorage.getItem(ACTIVE_GAME_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as GameState;
-    if (parsed && Array.isArray(parsed.players) && parsed.players.length >= 4) {
-      return parsed;
+    const parsed = JSON.parse(raw);
+    const validated = validateSavedGame(parsed);
+    if (!validated) {
+      localStorage.removeItem(ACTIVE_GAME_KEY);
+      return null;
     }
-    return null;
+    return validated;
   } catch {
+    try {
+      localStorage.removeItem(ACTIVE_GAME_KEY);
+    } catch {
+      // ignore
+    }
     return null;
   }
 }

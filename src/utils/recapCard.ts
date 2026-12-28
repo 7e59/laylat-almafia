@@ -220,50 +220,108 @@ export async function generateRecapPngBlob(params: {
   );
 
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), 'image/png', 0.95);
+    try {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob);
+          return;
+        }
+        try {
+          const dataUrl = canvas.toDataURL('image/png', 0.95);
+          const byteStr = atob(dataUrl.split(',')[1] ?? '');
+          const arr = new Uint8Array(byteStr.length);
+          for (let i = 0; i < byteStr.length; i++) {
+            arr[i] = byteStr.charCodeAt(i);
+          }
+          resolve(new Blob([arr], { type: 'image/png' }));
+        } catch {
+          resolve(null);
+        }
+      }, 'image/png', 0.95);
+    } catch {
+      resolve(null);
+    }
   });
 }
 
-export async function shareOrDownloadRecapCard(params: {
-  winner: WinnerInfo;
-  players: Player[];
-  roundsPlayed: number;
-  awards: GameAward[];
-}): Promise<'shared' | 'downloaded' | 'failed'> {
-  const blob = await generateRecapPngBlob(params);
+export interface ShareRecapOptions {
+  generateBlob?: typeof generateRecapPngBlob;
+  canShareFiles?: (file: File) => boolean;
+  shareFile?: (data: ShareData) => Promise<void>;
+  downloadBlob?: (blob: Blob, filename: string) => void;
+}
+
+const DAWN_CARD_FILENAME = 'laylat-almafia-dawn.png';
+
+function defaultDownloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 15000);
+}
+
+export async function shareOrDownloadRecapCard(
+  params: {
+    winner: WinnerInfo;
+    players: Player[];
+    roundsPlayed: number;
+    awards: GameAward[];
+  },
+  options?: ShareRecapOptions
+): Promise<'shared' | 'downloaded' | 'cancelled' | 'failed'> {
+  const blobGenerator = options?.generateBlob ?? generateRecapPngBlob;
+  let blob: Blob | null = null;
+  try {
+    blob = await blobGenerator(params);
+  } catch {
+    return 'failed';
+  }
   if (!blob) return 'failed';
 
-  const file = new File([blob], 'laylat-almafia-dawn-paper.png', {
-    type: 'image/png',
-  });
+  const file =
+    typeof File !== 'undefined'
+      ? new File([blob], DAWN_CARD_FILENAME, { type: 'image/png' })
+      : null;
 
-  try {
-    if (
+  const canShareCheck =
+    options?.canShareFiles ??
+    ((f: File) =>
       typeof navigator !== 'undefined' &&
-      navigator.share &&
-      navigator.canShare &&
-      navigator.canShare({ files: [file] })
-    ) {
-      await navigator.share({
-        title: `جريدة الفجر — ${params.winner.title}`,
-        text: `${APP_CONFIG.name}: ${params.winner.title} — ${params.winner.reason}`,
-        files: [file],
-      });
-      return 'shared';
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [f] }));
+
+  const doShare =
+    options?.shareFile ??
+    ((data: ShareData) => navigator.share(data));
+
+  if (file) {
+    try {
+      if (canShareCheck(file)) {
+        await doShare({
+          title: `جريدة الفجر — ${params.winner.title}`,
+          text: `${APP_CONFIG.name}: ${params.winner.title} — ${params.winner.reason}`,
+          files: [file],
+        });
+        return 'shared';
+      }
+    } catch (err) {
+      if (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError') {
+        return 'cancelled';
+      }
+      // Any other Web Share failure falls through cleanly to PNG download
     }
-  } catch {
-    // Fall through to PNG download if share cancelled or unsupported
   }
 
   try {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'laylat-almafia-dawn-paper.png';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const doDownload = options?.downloadBlob ?? defaultDownloadBlob;
+    doDownload(blob, DAWN_CARD_FILENAME);
     return 'downloaded';
   } catch {
     return 'failed';

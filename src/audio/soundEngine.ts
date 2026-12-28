@@ -159,25 +159,61 @@ export function playCountdownTick(): void {
   playTone(540, 55, 'sine', 0.045, 0);
 }
 
+function playNoirSwell(
+  freqs: number[],
+  durationMs: number,
+  gainPeak = 0.065,
+  cutoffHz = 420
+): void {
+  if (isSoundMuted()) return;
+  const ctx = getContext();
+  if (!ctx) return;
+
+  try {
+    const start = ctx.currentTime;
+    const end = start + durationMs / 1000;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoffHz, start);
+    filter.frequency.exponentialRampToValueAtTime(160, end);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, start);
+    masterGain.gain.exponentialRampToValueAtTime(gainPeak, start + 0.09);
+    masterGain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+    filter.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    for (const freq of freqs) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      osc.connect(filter);
+      osc.start(start);
+      osc.stop(end + 0.03);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function playMorning(): void {
   triggerHaptic('medium');
-  playTone(392, 220, 'triangle', 0.07, 0);
-  playTone(493.88, 240, 'triangle', 0.07, 130);
-  playTone(587.33, 320, 'sine', 0.07, 260);
+  // Deep, muted cinematic noir bell chord (D2 + A2 + F#3 filtered low)
+  playNoirSwell([73.42, 110.0, 185.0], 720, 0.06, 380);
 }
 
 export function playAlert(): void {
   triggerHaptic('warning');
-  playTone(260, 180, 'sawtooth', 0.045, 0);
-  playTone(210, 240, 'triangle', 0.06, 140);
+  // Low cinematic noir sub-thud (D2 + Eb2 tension)
+  playNoirSwell([65.41, 98.0, 138.59], 540, 0.075, 290);
 }
 
 export function playVictory(): void {
   triggerHaptic('success');
-  playTone(392, 160, 'triangle', 0.07, 0);
-  playTone(493.88, 160, 'triangle', 0.07, 120);
-  playTone(587.33, 180, 'triangle', 0.07, 240);
-  playTone(783.99, 360, 'sine', 0.08, 370);
+  // Warm, resonant low noir finale chord (D2 + A2 + D3)
+  playNoirSwell([73.42, 110.0, 146.83, 220.0], 980, 0.065, 440);
 }
 
 /* Subtle offline ambient night audio (soft dark fifth + gentle wind noise, independent of narrator) */

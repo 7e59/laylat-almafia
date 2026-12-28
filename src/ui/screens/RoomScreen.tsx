@@ -128,6 +128,20 @@ function loadSavedRoomSession(): SavedRoomSession | null {
   }
 }
 
+function clearRoomQueryParam(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('room')) {
+      url.searchParams.delete('room');
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function saveRoomSession(session: SavedRoomSession | null): void {
   try {
     if (!session) {
@@ -808,6 +822,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       if (!actor) return;
 
       const aliveIds = new Set(getAlivePlayers(hs.players).map((p) => p.id));
+      const mafiaIds = new Set(
+        hs.players.filter((p) => isMafiaTeam(p.role)).map((p) => p.id)
+      );
       const safeTargets = sanitizeNightActionTargets({
         step: msg.step,
         rawTargets: Array.isArray(msg.targets) ? msg.targets : [],
@@ -818,6 +835,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         preventConsecutiveDoctorSave: hs.settings.preventConsecutiveDoctorSave,
         lastMutedTargetId: hs.lastMutedTargetId,
         alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
       });
       if (safeTargets.length === 0) return;
 
@@ -985,8 +1003,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       connectTimeoutRef.current = window.setTimeout(() => {
         destroyActiveControllers();
         setConnecting(false);
-        setErrorMsg('انتهت مهلة فتح الغرفة — تحقق من الاتصال بالإنترنت واضغط إعادة المحاولة');
-      }, 12500);
+        setErrorMsg('تعذّر الاتصال — تأكد من الاتصال بالإنترنت ثم اضغط إعادة المحاولة');
+      }, 10000);
     }
 
     const ctrl = createHostRoom({
@@ -1221,8 +1239,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     connectTimeoutRef.current = window.setTimeout(() => {
       destroyActiveControllers();
       setConnecting(false);
-      setErrorMsg('انتهت مهلة الاتصال بالغرفة — تأكد من الرمز والإنترنت ثم اضغط إعادة المحاولة');
-    }, 12500);
+      setErrorMsg('تعذّر الاتصال — تأكد أن المضيف فتح الغرفة وأن الرمز صحيح');
+    }, 10000);
 
     const matchingReconnectId =
       reconnectId ??
@@ -1692,7 +1710,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     runAutomatedNightSequence();
   };
 
-  // Reset local selections and double-tap locks when stage, round, or night step changes
+  // Reset local selections, double-tap locks, and scroll-to-top when stage, round, or night step changes
   const activeStepKey = `${snapshot?.round}-${snapshot?.activeNightStep}`;
   useEffect(() => {
     setNightTargets([]);
@@ -1705,6 +1723,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     if (snapshot?.stage !== 'night') {
       setPrivateFeedback(null);
     }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
   }, [snapshot?.stage, activeStepKey]);
 
   const isHost = entryMode === 'host';
@@ -1714,7 +1737,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   if (!snapshot) {
     return (
       <>
-        <TopBar title="غرفة جماعية" onBack={onExit} />
+        <TopBar
+          title="غرفة جماعية"
+          onBack={() => {
+            destroyActiveControllers();
+            clearRoomQueryParam();
+            onExit();
+          }}
+        />
         <main className="screen" style={{ paddingTop: 20 }}>
           {entryMode === 'choose' && (
             <div className="stack-md" style={{ marginBlock: 'auto' }}>
@@ -1839,6 +1869,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 className="btn btn-ghost btn-full"
                 onClick={() => {
                   destroyActiveControllers();
+                  clearRoomQueryParam();
                   setConnecting(false);
                   setErrorMsg(null);
                   setEntryMode('choose');
@@ -1905,6 +1936,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 className="btn btn-ghost btn-full"
                 onClick={() => {
                   destroyActiveControllers();
+                  clearRoomQueryParam();
+                  setJoinCode('');
                   setConnecting(false);
                   setErrorMsg(null);
                   setEntryMode('choose');
@@ -2279,6 +2312,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           className="btn btn-primary btn-full"
           onClick={() => {
             setConfirmLeaveOpen(false);
+            destroyActiveControllers();
+            clearRoomQueryParam();
             saveRoomSession(null);
             setSavedSession(null);
             onExit();
@@ -3196,7 +3231,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                           step === 'mafia' ||
                           step === 'silencer' ||
                           step === 'muter' ||
-                          (step === 'spy' && spyChoice === 'kill')
+                          step === 'spy'
                         ) {
                           return p.id !== myPublic.id && !myTeammateIds.has(p.id);
                         }
@@ -3419,8 +3454,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 </span>
               </div>
               <div className="row-center" style={{ gap: 8 }}>
-                <span className="heading-lg tabular" dir="ltr">
-                  {defenseRemainingSec}s
+                <span className="heading-lg tabular">
+                  {defenseRemainingSec} ث
                 </span>
                 {isHost && (
                   <button

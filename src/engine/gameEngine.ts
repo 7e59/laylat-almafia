@@ -470,6 +470,7 @@ export function sanitizeNightActionTargets(params: {
   preventConsecutiveDoctorSave: boolean;
   lastMutedTargetId: string | null;
   alivePlayerIds: Set<string>;
+  mafiaPlayerIds?: Set<string>;
 }): string[] {
   const {
     step,
@@ -481,6 +482,7 @@ export function sanitizeNightActionTargets(params: {
     preventConsecutiveDoctorSave,
     lastMutedTargetId,
     alivePlayerIds,
+    mafiaPlayerIds,
   } = params;
 
   const uniqueValid = Array.from(new Set(rawTargets)).filter((id) => {
@@ -491,6 +493,7 @@ export function sanitizeNightActionTargets(params: {
       return true;
     }
     if (id === actorId) return false;
+    if ((step === 'spy' || step === 'mafia') && mafiaPlayerIds?.has(id)) return false;
     if (step === 'muter' && lastMutedTargetId === id) return false;
     return true;
   });
@@ -613,6 +616,16 @@ export function checkTeamWinner(players: Player[]): WinnerInfo | null {
   return null;
 }
 
+function nextEliminationOrder(players: Player[]): number {
+  let maxOrder = 0;
+  for (const p of players) {
+    if (typeof p.eliminationOrder === 'number' && p.eliminationOrder > maxOrder) {
+      maxOrder = p.eliminationOrder;
+    }
+  }
+  return maxOrder + 1;
+}
+
 function applyLoverCascade(
   players: Player[],
   newlyDeadIds: string[],
@@ -629,6 +642,7 @@ function applyLoverCascade(
     if (partner) {
       partner.alive = false;
       partner.eliminatedRound = round;
+      partner.eliminationOrder = nextEliminationOrder(players);
       partner.eliminatedReason = 'lover_heartbreak';
       heartbrokenIds.push(partner.id);
       timelineEvents.push(
@@ -802,6 +816,7 @@ export function resolveNightPhase(
     const reason = killedMap.get(id) ?? 'night_kill';
     player.alive = false;
     player.eliminatedRound = state.round;
+    player.eliminationOrder = nextEliminationOrder(players);
     player.eliminatedReason = reason;
     if (reason === 'bodyguard_sacrifice') {
       summaryLines.push(`ضحّى ${player.name} بنفسه لحماية أحد اللاعبين`);
@@ -843,7 +858,7 @@ export function resolveNightPhase(
     summaryLines.push(
       `تم إخراس ${mutedPlayer.name} — يُمنع من الكلام طوال هذا النهار`
     );
-    timelineEvents.push(`أخرس المُخرِس اللاعب ${mutedPlayer.name} طوال النهار`);
+    timelineEvents.push(`أخرس المُخرِس ${mutedPlayer.name} طوال النهار`);
   }
 
   const outcome: NightOutcome = {
@@ -923,6 +938,7 @@ export function resolveDayVotes(
     if (eliminated && eliminated.alive) {
       eliminated.alive = false;
       eliminated.eliminatedRound = state.round;
+      eliminated.eliminationOrder = nextEliminationOrder(players);
       eliminated.eliminatedReason = 'day_vote';
 
       timelineEvents.push(
@@ -1027,6 +1043,7 @@ export function resolveHunterRevenge(
   if (target) {
     target.alive = false;
     target.eliminatedRound = state.round;
+    target.eliminationOrder = nextEliminationOrder(players);
     target.eliminatedReason = 'hunter_revenge';
     timelineEvents.push(
       `انتقم الصياد وأقصى ${target.name} (${ROLES[target.role].name})`

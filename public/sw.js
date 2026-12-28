@@ -1,4 +1,4 @@
-const CACHE_NAME = 'laylat-almafia-v2.4.11';
+const CACHE_NAME = 'laylat-almafia-v2.4.12';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -7,6 +7,7 @@ self.addEventListener('install', (event) => {
       .then((cache) =>
         cache.addAll(['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'])
       )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -34,13 +35,20 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML navigation so updates are discovered cleanly
-  if (req.mode === 'navigate') {
+  const isHtmlDocument =
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('/index.html');
+
+  // Strict Network-First for index.html / navigation so users always get fresh releases
+  if (isHtmlDocument) {
     event.respondWith(
-      fetch(req)
+      fetch(new Request(req, { cache: 'no-store' }))
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          }
           return res;
         })
         .catch(() => caches.match(req).then((m) => m || caches.match('./index.html')))
@@ -48,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static bundled assets and local audio clips
+  // Cache-first for hashed static bundles and offline narrator MP3 clips
   event.respondWith(
     caches.match(req).then(
       (cached) =>

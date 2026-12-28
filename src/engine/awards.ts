@@ -75,15 +75,22 @@ export function computeRoundAwards(
     });
   }
 
-  // 5. First Victim
-  const firstOut = players.find(
-    (p) => !p.alive && p.eliminatedRound === 1
-  );
+  // 5. First Victim (strictly chronological by eliminationOrder, fallback to earliest round)
+  const eliminatedPlayers = players.filter((p) => !p.alive);
+  eliminatedPlayers.sort((a, b) => {
+    const orderA = a.eliminationOrder ?? Number.MAX_SAFE_INTEGER;
+    const orderB = b.eliminationOrder ?? Number.MAX_SAFE_INTEGER;
+    if (orderA !== orderB) return orderA - orderB;
+    const roundA = a.eliminatedRound ?? Number.MAX_SAFE_INTEGER;
+    const roundB = b.eliminatedRound ?? Number.MAX_SAFE_INTEGER;
+    return roundA - roundB;
+  });
+  const firstOut = eliminatedPlayers[0];
   if (firstOut) {
     awards.push({
       title: 'الضحية الأولى',
       playerName: firstOut.name,
-      detail: 'غادر الجولة مبكراً منذ الجولة الأولى',
+      detail: 'أول من غادر الجولة في بداية اللعب',
     });
   }
 
