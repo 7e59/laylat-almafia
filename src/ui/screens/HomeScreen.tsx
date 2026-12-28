@@ -282,6 +282,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </button>
           </div>
 
+          <button
+            type="button"
+            className="btn btn-ghost btn-full"
+            style={{
+              minHeight: 40,
+              fontSize: 13,
+              color: 'var(--brass)',
+              borderColor: 'var(--brass-border)',
+              backgroundColor: 'var(--brass-soft)',
+            }}
+            onClick={() => void openExternalUrl(KOFI_URL)}
+          >
+            <CoffeeIcon size={16} />
+            <span>ادعم المطور عبر Ko-fi</span>
+          </button>
+
           <p
             className="text-muted"
             style={{ textAlign: 'center', margin: '8px 0 0' }}
