@@ -904,4 +904,196 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       vi.doUnmock('@capacitor/push-notifications');
     }
   });
+
+  it('وضع أونلاين عن بُعد: عزل شات المافيا والأشباح، منع المُخرَس والمُقصى، مزامنة صوت الراوي، واستعادة FULL_STATE_SYNC', async () => {
+    const {
+      canPlayerSendChat,
+      getAuthorizedChatRecipientIds,
+      shouldBroadcastNarratorAudio,
+      buildFullStateSyncMessage,
+      checkChatRateLimit,
+      clearChatRateLimits,
+      getVoiceMicChannelForPlayer,
+    } = await import('../services/roomComms');
+
+    const players = [
+      { id: 'p1', role: 'mafia' as const, alive: true },
+      { id: 'p2', role: 'godfather' as const, alive: true },
+      { id: 'p3', role: 'citizen' as const, alive: true },
+      { id: 'p4', role: 'detective' as const, alive: true },
+      { id: 'p5', role: 'doctor' as const, alive: false },
+    ];
+
+    // 1. Zero leakage: Mafia chat ONLY to alive Mafia, Ghost chat ONLY to dead players
+    expect(getAuthorizedChatRecipientIds('mafia', players)).toEqual(['p1', 'p2']);
+    expect(getAuthorizedChatRecipientIds('ghost', players)).toEqual(['p5']);
+    expect(getAuthorizedChatRecipientIds('public', players)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
+
+    // 2. Muted player & eliminated player cannot send in public chat; defense timer locks others
+    const mutedAttempt = canPlayerSendChat('public', {
+      playMode: 'remote',
+      stage: 'discussion',
+      activeNightStep: null,
+      player: players[2], // p3 citizen
+      mutedPlayerIdToday: 'p3',
+      defenseTimer: null,
+    });
+    expect(mutedAttempt.allowed).toBe(false);
+    expect(mutedAttempt.reason).toContain('إخراسك');
+
+    const deadAttempt = canPlayerSendChat('public', {
+      playMode: 'remote',
+      stage: 'discussion',
+      activeNightStep: null,
+      player: players[4], // p5 dead doctor
+      mutedPlayerIdToday: null,
+      defenseTimer: null,
+    });
+    expect(deadAttempt.allowed).toBe(false);
+
+    const defenseLocked = canPlayerSendChat('public', {
+      playMode: 'remote',
+      stage: 'discussion',
+      activeNightStep: null,
+      player: players[3], // p4 detective
+      mutedPlayerIdToday: null,
+      defenseTimer: { playerId: 'p3', playerName: 'أحمد', endsAt: Date.now() + 20_000 },
+    });
+    expect(defenseLocked.allowed).toBe(false);
+
+    const defenderAllowed = canPlayerSendChat('public', {
+      playMode: 'remote',
+      stage: 'discussion',
+      activeNightStep: null,
+      player: players[2], // p3 defending
+      mutedPlayerIdToday: null,
+      defenseTimer: { playerId: 'p3', playerName: 'أحمد', endsAt: Date.now() + 20_000 },
+    });
+    expect(defenderAllowed.allowed).toBe(true);
+
+    // Mafia night chat allowed ONLY for alive Mafia during Mafia step in remote mode
+    expect(
+      canPlayerSendChat('mafia', {
+        playMode: 'remote',
+        stage: 'night',
+        activeNightStep: 'mafia',
+        player: players[0],
+        mutedPlayerIdToday: null,
+        defenseTimer: null,
+      }).allowed
+    ).toBe(true);
+    expect(
+      canPlayerSendChat('mafia', {
+        playMode: 'remote',
+        stage: 'night',
+        activeNightStep: 'mafia',
+        player: players[2], // citizen
+        mutedPlayerIdToday: null,
+        defenseTimer: null,
+      }).allowed
+    ).toBe(false);
+
+    // Future voice-mic policy mirrors chat rules
+    expect(
+      getVoiceMicChannelForPlayer({
+        playMode: 'remote',
+        stage: 'night',
+        activeNightStep: 'mafia',
+        player: players[0],
+        mutedPlayerIdToday: null,
+        defenseTimer: null,
+      })
+    ).toBe('mafia');
+    expect(
+      getVoiceMicChannelForPlayer({
+        playMode: 'remote',
+        stage: 'discussion',
+        activeNightStep: null,
+        player: players[2],
+        mutedPlayerIdToday: 'p3',
+        defenseTimer: null,
+      })
+    ).toBe('muted');
+
+    // Rate limit
+    clearChatRateLimits();
+    expect(checkChatRateLimit('p3', 1000)).toBe(true);
+    expect(checkChatRateLimit('p3', 1500)).toBe(false);
+    expect(checkChatRateLimit('p3', 2500)).toBe(true);
+
+    // 3. NARRATOR_PLAY broadcast only in remote mode
+    expect(shouldBroadcastNarratorAudio('remote', true)).toBe(true);
+    expect(shouldBroadcastNarratorAudio('in_person', true)).toBe(false);
+    expect(shouldBroadcastNarratorAudio('remote', false)).toBe(false);
+
+    // 4. FULL_STATE_SYNC restores role, stage & ONLY authorized chat histories on reconnect
+    const publicMsg = { id: 'm1', channel: 'public' as const, senderId: 'p3', senderName: 'أحمد', text: 'مرحبا', timestamp: 1 };
+    const mafiaMsg = { id: 'm2', channel: 'mafia' as const, senderId: 'p1', senderName: 'سعد', text: 'نقتل p4', timestamp: 2 };
+    const ghostMsg = { id: 'm3', channel: 'ghost' as const, senderId: 'p5', senderName: 'عمر', text: 'وداعاً', timestamp: 3 };
+    const dummySnap = {
+      roomCode: '4821',
+      playMode: 'remote' as const,
+      nightStepTimeoutSec: 30,
+      nightStepEndsAt: null,
+      stage: 'discussion' as const,
+      round: 2,
+      settings: createDefaultSettings(),
+      players: [],
+      activeNightStep: null,
+      narratorCaption: '',
+      discussionEndsAt: null,
+      defenseTimer: null,
+      activeChaosEvent: null,
+      lastDoctorTargetId: null,
+      lastMutedTargetId: null,
+      mutedPlayerIdToday: null,
+      runoffCandidateIds: null,
+      lastNightOutcome: null,
+      lastVoteOutcome: null,
+      pendingHunterId: null,
+      votedPlayerIds: [],
+      readyPlayerIds: [],
+      history: [],
+      winner: null,
+    };
+
+    const citizenSync = buildFullStateSyncMessage({
+      playerId: 'p3',
+      player: players[2],
+      snapshot: dummySnap,
+      privateRole: { playerId: 'p3', role: 'citizen', teammates: [] },
+      publicChat: [publicMsg],
+      mafiaChat: [mafiaMsg],
+      ghostChat: [ghostMsg],
+    });
+    expect(citizenSync.type).toBe('FULL_STATE_SYNC');
+    expect(citizenSync.publicChat).toHaveLength(1);
+    expect(citizenSync.mafiaChat).toBeUndefined();
+    expect(citizenSync.ghostChat).toBeUndefined();
+    expect(citizenSync.privateRole?.role).toBe('citizen');
+
+    const mafiaSync = buildFullStateSyncMessage({
+      playerId: 'p1',
+      player: players[0],
+      snapshot: dummySnap,
+      privateRole: { playerId: 'p1', role: 'mafia', teammates: [] },
+      publicChat: [publicMsg],
+      mafiaChat: [mafiaMsg],
+      ghostChat: [ghostMsg],
+    });
+    expect(mafiaSync.mafiaChat).toHaveLength(1);
+    expect(mafiaSync.ghostChat).toBeUndefined();
+
+    const ghostSync = buildFullStateSyncMessage({
+      playerId: 'p5',
+      player: players[4],
+      snapshot: dummySnap,
+      privateRole: { playerId: 'p5', role: 'doctor', teammates: [] },
+      publicChat: [publicMsg],
+      mafiaChat: [mafiaMsg],
+      ghostChat: [ghostMsg],
+    });
+    expect(ghostSync.ghostChat).toHaveLength(1);
+    expect(ghostSync.mafiaChat).toBeUndefined();
+  });
 });

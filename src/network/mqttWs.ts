@@ -90,29 +90,43 @@ export class MqttWsClient {
   private rxBuf = new Uint8Array(0);
   private opts: MqttWsOptions;
   private onVisibility: (() => void) | null = null;
+  private onOnline: (() => void) | null = null;
+  private onPageShow: (() => void) | null = null;
+  private reconnectAttempts = 0;
 
   constructor(opts: MqttWsOptions) {
     this.opts = opts;
+    const handleWake = () => {
+      if (this.closed) return;
+      if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+        if (this.reconnectTimer !== null) {
+          window.clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        this.reconnectAttempts = 0;
+        this.openSocket();
+      } else if (this.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.send(new Uint8Array([0xc0, 0x00]));
+        } catch {
+          // ignore
+        }
+        this.opts.onResume?.();
+      }
+    };
     if (typeof document !== 'undefined') {
       this.onVisibility = () => {
-        if (document.visibilityState === 'visible' && !this.closed) {
-          if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
-            if (this.reconnectTimer !== null) {
-              window.clearTimeout(this.reconnectTimer);
-              this.reconnectTimer = null;
-            }
-            this.openSocket();
-          } else if (this.ws.readyState === WebSocket.OPEN) {
-            try {
-              this.ws.send(new Uint8Array([0xc0, 0x00]));
-            } catch {
-              // ignore
-            }
-            this.opts.onResume?.();
-          }
+        if (document.visibilityState === 'visible') {
+          handleWake();
         }
       };
       document.addEventListener('visibilitychange', this.onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      this.onOnline = () => handleWake();
+      this.onPageShow = () => handleWake();
+      window.addEventListener('online', this.onOnline);
+      window.addEventListener('pageshow', this.onPageShow);
     }
     this.openSocket();
   }
@@ -193,9 +207,14 @@ export class MqttWsClient {
             return;
           }
         }
+        // Stepped reconnect backoff (1s -> 2s -> 3s -> 4s cap) so transient drops recover fast
+        const delayMs = this.connectedOnce
+          ? Math.min(4000, 1000 + this.reconnectAttempts * 1000)
+          : 1000;
+        this.reconnectAttempts += 1;
         this.reconnectTimer = window.setTimeout(() => {
           this.openSocket();
-        }, 1000);
+        }, delayMs);
       };
     } catch {
       this.opts.onError('تعذّر الاتصال بخادم الغرف — تأكد من الاتصال بالإنترنت');
@@ -233,6 +252,7 @@ export class MqttWsClient {
         this.clearConnackTimer();
         if (body.length >= 2 && body[1] === 0) {
           this.connectedOnce = true;
+          this.reconnectAttempts = 0;
           this.startPing();
           for (const topic of this.subscriptions) {
             this.sendSubscribe(topic);
@@ -330,6 +350,14 @@ export class MqttWsClient {
     if (this.onVisibility && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibility);
       this.onVisibility = null;
+    }
+    if (this.onOnline && typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnline);
+      this.onOnline = null;
+    }
+    if (this.onPageShow && typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this.onPageShow);
+      this.onPageShow = null;
     }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);

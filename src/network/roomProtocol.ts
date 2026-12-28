@@ -1,3 +1,4 @@
+import type { NarratorClipId } from '../audio/narrator';
 import type {
   ChaosEvent,
   DayVoteOutcome,
@@ -8,6 +9,26 @@ import type {
   SpyNightChoice,
   WinnerInfo,
 } from '../engine/types';
+
+export type RoomPlayMode = 'in_person' | 'remote';
+
+export type ChatChannel = 'public' | 'mafia' | 'ghost';
+
+export interface RoomChatMessage {
+  id: string;
+  channel: ChatChannel;
+  senderId: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+}
+
+export interface MafiaDraftMap {
+  [playerId: string]: {
+    playerName: string;
+    targetIds: string[];
+  };
+}
 
 export type RoomStage =
   | 'lobby'
@@ -74,6 +95,9 @@ export interface DefenseTimerState {
 
 export interface RoomPublicSnapshot {
   roomCode: string;
+  playMode: RoomPlayMode;
+  nightStepTimeoutSec: number;
+  nightStepEndsAt: number | null;
   stage: RoomStage;
   round: number;
   settings: GameSettings;
@@ -110,12 +134,44 @@ export type ClientToHostMsg =
   | { type: 'hunter_shoot'; targetId: string }
   | { type: 'set_last_will'; text: string }
   | { type: 'ghost_unlock' }
-  | { type: 'dead_chat'; text: string };
+  | { type: 'dead_chat'; text: string }
+  | { type: 'chat_send'; channel: ChatChannel; text: string }
+  | { type: 'mafia_draft_target'; targetIds: string[] };
 
 /** Messages sent from Host -> Client */
 export type HostToClientMsg =
   | { type: 'joined'; playerId: string; snapshot: RoomPublicSnapshot }
   | { type: 'state'; snapshot: RoomPublicSnapshot }
+  | {
+      type: 'FULL_STATE_SYNC';
+      playerId: string;
+      snapshot: RoomPublicSnapshot;
+      privateRole?: PrivateRolePayload;
+      publicChat: RoomChatMessage[];
+      mafiaChat?: RoomChatMessage[];
+      ghostChat?: RoomChatMessage[];
+      ghostReveal?: {
+        allRoles: GhostRoleEntry[];
+        liveFeed: string[];
+        deadChat: DeadChatMessage[];
+      };
+    }
+  | {
+      type: 'NARRATOR_PLAY';
+      clipId?: NarratorClipId;
+      sequence?: NarratorClipId[];
+      gapMs?: number;
+      timestamp: number;
+    }
+  | { type: 'NARRATOR_STOP' }
+  | { type: 'chat_msg'; message: RoomChatMessage }
+  | {
+      type: 'chat_history';
+      publicChat: RoomChatMessage[];
+      mafiaChat?: RoomChatMessage[];
+      ghostChat?: RoomChatMessage[];
+    }
+  | { type: 'mafia_drafts'; drafts: MafiaDraftMap }
   | { type: 'private_role'; payload: PrivateRolePayload }
   | { type: 'private_feedback'; title: string; detail: string; isAlert?: boolean }
   | {

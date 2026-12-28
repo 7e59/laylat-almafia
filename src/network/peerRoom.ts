@@ -28,6 +28,7 @@ export interface HostRoomController {
   roomCode: string;
   sendTo: (peerId: string, msg: HostToClientMsg) => void;
   broadcast: (msg: HostToClientMsg) => void;
+  reconnect: () => void;
   destroy: () => void;
 }
 
@@ -65,7 +66,7 @@ export function createHostRoom(callbacks: {
     if (hostPingTimer !== null) return;
     hostPingTimer = window.setInterval(() => {
       client.publish(broadcastTopic, JSON.stringify({ type: 'host_ping' }));
-    }, 10000);
+    }, 5000);
   };
 
   const stopHostPing = () => {
@@ -132,6 +133,9 @@ export function createHostRoom(callbacks: {
     broadcast: (msg) => {
       client.publish(broadcastTopic, JSON.stringify(msg));
     },
+    reconnect: () => {
+      client.forceReconnect();
+    },
     destroy: () => {
       hostDestroyed = true;
       clearOpenGuard();
@@ -193,7 +197,7 @@ export function joinHostRoom(
         const env: ClientEnvelope = { from: myPeerId, heartbeat: true };
         client.publish(c2hTopic, JSON.stringify(env));
       }
-    }, 12000);
+    }, 5000);
   };
 
   const stopHeartbeat = () => {
@@ -269,7 +273,8 @@ export function joinHostRoom(
 
         if (parsed.type === 'host_ready') {
           callbacks.onHostActivity?.();
-          if (!joined && !destroyed) {
+          if (!destroyed) {
+            // If host returned from background or reconnected, request FULL_STATE_SYNC!
             sendJoinPacket();
           }
           return;
@@ -284,9 +289,9 @@ export function joinHostRoom(
 
         callbacks.onHostActivity?.();
 
-        if (parsed.type === 'joined' || parsed.type === 'error') {
+        if (parsed.type === 'joined' || parsed.type === 'FULL_STATE_SYNC' || parsed.type === 'error') {
           clearAllTimers();
-          if (parsed.type === 'joined' && !joined) {
+          if ((parsed.type === 'joined' || parsed.type === 'FULL_STATE_SYNC') && !joined) {
             joined = true;
             startHeartbeat();
             callbacks.onConnected();
