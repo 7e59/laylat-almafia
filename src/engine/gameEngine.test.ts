@@ -1096,4 +1096,54 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(ghostSync.ghostChat).toHaveLength(1);
     expect(ghostSync.mafiaChat).toBeUndefined();
   });
+
+  it('الإرسال الفوري لاختيار المافيا لا يقطع صوت الاستيقاظ/النوم، وعدّاد غير المقروءة يتجاهل رسائل اللاعب نفسه', async () => {
+    const { countUnreadChatMessages } = await import('../ui/components/RoomChatDrawer');
+
+    // (a) Fast Mafia bot submission must wait for full wake clip + minWakeDurationMs before sleep clip
+    let wakeFinished = false;
+    let actionResolver: (() => void) | null = null;
+    const events: string[] = [];
+
+    const stepPromise = runRoomNightStepWithAudio({
+      step: 'mafia',
+      actorAlive: true,
+      voiceEnabled: true,
+      minWakeDurationMs: 40,
+      timeoutMs: 2000,
+      registerActionResolver: (resolve) => {
+        actionResolver = resolve;
+      },
+      clearActionResolver: () => {
+        actionResolver = null;
+      },
+      playWakeClip: async () => {
+        events.push('wake_start');
+        await new Promise((r) => setTimeout(r, 50));
+        wakeFinished = true;
+        events.push('wake_end');
+      },
+    });
+
+    // Bot submits immediately (5ms into wake audio!)
+    await new Promise((r) => setTimeout(r, 5));
+    expect(wakeFinished).toBe(false);
+    (actionResolver as (() => void) | null)?.();
+
+    await stepPromise;
+    expect(wakeFinished).toBe(true);
+    events.push('sleep_start');
+    expect(events).toEqual(['wake_start', 'wake_end', 'sleep_start']);
+
+    // (b) Unread counter ignores messages sent by myPlayerId and counts only unseen messages from others
+    const msgs = [
+      { id: 'c1', channel: 'public' as const, senderId: 'p1', senderName: 'المضيف', text: 'مرحبا', timestamp: 1 },
+      { id: 'c2', channel: 'public' as const, senderId: 'p2', senderName: 'أحمد', text: 'أهلاً', timestamp: 2 },
+      { id: 'c3', channel: 'public' as const, senderId: 'p1', senderName: 'المضيف', text: 'نبدأ؟', timestamp: 3 },
+      { id: 'c4', channel: 'public' as const, senderId: 'p3', senderName: 'سارة', text: 'جاهزة', timestamp: 4 },
+    ];
+    expect(countUnreadChatMessages(msgs, 'p1', new Set())).toBe(2);
+    expect(countUnreadChatMessages(msgs, 'p1', new Set(['c2']))).toBe(1);
+    expect(countUnreadChatMessages(msgs, 'p1', new Set(['c2', 'c4']))).toBe(0);
+  });
 });

@@ -10,5 +10,7 @@ android/local.properties
 .env.local
 .env.*.local
 android/app/google-services.json
+*firebase*adminsdk*.json
+*service-account*.json
 
 supabase/.temp/

@@ -9,11 +9,13 @@ import {
   type NarratorClipId,
 } from '../../audio/narrator';
 import {
+  isSoundMuted,
   playAlert,
   playConfirm,
   playCountdownTick,
   playMorning,
   playVictory,
+  setSoundMuted,
   startNightAmbience,
   stopNightAmbience,
 } from '../../audio/soundEngine';
@@ -82,7 +84,7 @@ import { FriendsPanel } from '../components/FriendsPanel';
 import { InviteBanner } from '../components/InviteBanner';
 import { InviteFriendsModal } from '../components/InviteFriendsModal';
 import { ModalPortal } from '../components/ModalPortal';
-import { RoomChatDrawer } from '../components/RoomChatDrawer';
+import { countUnreadChatMessages, RoomChatDrawer } from '../components/RoomChatDrawer';
 import {
   buildFullStateSyncMessage,
   canPlayerSendChat,
@@ -129,6 +131,8 @@ import {
   SunriseIcon,
   TrophyIcon,
   UsersIcon,
+  VolumeOffIcon,
+  VolumeOnIcon,
 } from '../icons/Icons';
 
 const PUBLIC_WEB_URL = 'https://7e59.github.io/laylat-almafia/';
@@ -237,6 +241,7 @@ export async function runRoomNightStepWithAudio(params: {
   decoyWaitMs?: number;
   timeoutMs?: number;
   inspectReadDelayMs?: number;
+  minWakeDurationMs?: number;
 }): Promise<void> {
   const {
     step,
@@ -248,6 +253,7 @@ export async function runRoomNightStepWithAudio(params: {
     decoyWaitMs = 4500,
     timeoutMs = 45000,
     inspectReadDelayMs = 2500,
+    minWakeDurationMs = 2400,
   } = params;
 
   let actionDoneAt: number | null = null;
@@ -272,7 +278,12 @@ export async function runRoomNightStepWithAudio(params: {
   }
 
   const wakePromise = voiceEnabled ? playWakeClip() : Promise.resolve();
-  await Promise.all([wakePromise, actionPromise]);
+  // Ensure wake audio is never prematurely cut off when bots or fast players submit in <2s
+  const minWakePromise =
+    voiceEnabled && minWakeDurationMs > 0
+      ? new Promise<void>((r) => setTimeout(r, minWakeDurationMs))
+      : Promise.resolve();
+  await Promise.all([wakePromise, actionPromise, minWakePromise]);
 
   // Give Detective / Spy a comfortable read window if they submitted before wake audio finished
   if (actorAlive && (step === 'detective' || step === 'spy') && actionDoneAt !== null && inspectReadDelayMs > 0) {
@@ -394,12 +405,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const socialProfileRef = useRef<SocialProfile | null>(null);
   socialProfileRef.current = socialProfile;
 
-  // Remote Online Mode: Chat, Mafia Draft Coordination, Local Mute & Host Recovery
+  // Remote Online Mode: Chat, Mafia Draft Coordination, Unified Mute & Host Recovery
   const [publicChat, setPublicChat] = useState<RoomChatMessage[]>([]);
   const [mafiaChat, setMafiaChat] = useState<RoomChatMessage[]>([]);
   const [ghostChat, setGhostChat] = useState<RoomChatMessage[]>([]);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [chatRequestedChannel, setChatRequestedChannel] = useState<'public' | 'mafia' | 'ghost' | null>(null);
+  const [seenChatIds, setSeenChatIds] = useState<Set<string>>(() => new Set());
   const [mafiaDrafts, setMafiaDrafts] = useState<MafiaDraftMap>({});
-  const [localNarratorMuted, setLocalNarratorMuted] = useState(false);
+  const [localNarratorMuted, setLocalNarratorMuted] = useState(() => isSoundMuted());
   const localNarratorMutedRef = useRef(localNarratorMuted);
   localNarratorMutedRef.current = localNarratorMuted;
   const [savedHostSnapshot, setSavedHostSnapshot] = useState<PersistedHostSnapshot | null>(() =>
@@ -962,17 +976,23 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
   };
 
-  const getActiveStepsForNight = (players: Player[], round: number): NightRoleStepId[] => {
+  const getActiveStepsForNight = (
+    players: Player[],
+    round: number,
+    revealEliminatedRole = true
+  ): NightRoleStepId[] => {
     const steps: NightRoleStepId[] = ['mafia'];
-    const rolesInGame = new Set(players.map((p) => p.role));
-    if (rolesInGame.has('silencer')) steps.push('silencer');
-    if (rolesInGame.has('muter')) steps.push('muter');
-    if (rolesInGame.has('spy')) steps.push('spy');
-    if (rolesInGame.has('serial_killer')) steps.push('serial_killer');
-    if (rolesInGame.has('doctor')) steps.push('doctor');
-    if (rolesInGame.has('bodyguard')) steps.push('bodyguard');
-    if (rolesInGame.has('detective')) steps.push('detective');
-    if (rolesInGame.has('gambler') && round === 1) steps.push('gambler');
+    // If eliminated roles are publicly revealed, skip calling roles whose owners are all dead
+    const sourcePlayers = revealEliminatedRole ? getAlivePlayers(players) : players;
+    const activeRoles = new Set(sourcePlayers.map((p) => p.role));
+    if (activeRoles.has('silencer')) steps.push('silencer');
+    if (activeRoles.has('muter')) steps.push('muter');
+    if (activeRoles.has('spy')) steps.push('spy');
+    if (activeRoles.has('serial_killer')) steps.push('serial_killer');
+    if (activeRoles.has('doctor')) steps.push('doctor');
+    if (activeRoles.has('bodyguard')) steps.push('bodyguard');
+    if (activeRoles.has('detective')) steps.push('detective');
+    if (activeRoles.has('gambler') && round === 1) steps.push('gambler');
     return steps;
   };
 
@@ -1000,7 +1020,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       await sleep(1400);
     }
 
-    const steps = getActiveStepsForNight(hs.players, hs.round);
+    const steps = getActiveStepsForNight(
+      hs.players,
+      hs.round,
+      hs.settings.revealEliminatedRole
+    );
 
     for (const step of steps) {
       if (hs.stage !== 'night') return;
@@ -1055,9 +1079,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       broadcastState();
 
       if (voiceEnabledRef.current) {
-        // Stop any residual audio, brief 150ms silence, play sleep clip fully, then 1.5s safety pause
-        hostStopNarrator();
-        await sleep(150);
+        // Brief calm gap after wake clip completes, then play full sleep clip + 1.5s safety pause
+        await sleep(250);
         await hostPlayNarratorClip(stepSleepClip(step));
         // Tail buffer + calm eyes-closed safety pause (1.5s) before next role OR before Dawn
         await sleep(1500);
@@ -2720,6 +2743,28 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     </button>
   ) : null;
 
+  // Mark visible chat messages as seen while the unified chat drawer is open
+  useEffect(() => {
+    if (!chatDrawerOpen) return;
+    const allIds = [
+      ...publicChat.map((m) => m.id),
+      ...mafiaChat.map((m) => m.id),
+      ...ghostChat.map((m) => m.id),
+    ];
+    if (allIds.length === 0) return;
+    setSeenChatIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of allIds) {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [chatDrawerOpen, publicChat, mafiaChat, ghostChat]);
+
   const lastWillModalNode = lastWillOpen ? (
     <div
       className="modal-backdrop"
@@ -2727,14 +2772,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       aria-modal="true"
       style={{
         alignItems: 'flex-start',
-        paddingTop: 'calc(24px + var(--safe-top))',
+        paddingTop: 'calc(28px + var(--safe-top))',
         overflowY: 'auto',
       }}
       onClick={() => setLastWillOpen(false)}
     >
       <div
         className="modal-sheet"
-        style={{ maxHeight: '85dvh', overflowY: 'auto' }}
+        style={{ maxHeight: '85dvh', overflowY: 'auto', paddingTop: 22 }}
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="heading-lg">وصيتي الأخيرة</h2>
@@ -2745,7 +2790,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           className="text-input"
           rows={3}
           maxLength={140}
-          style={{ height: 'auto', padding: 12, resize: 'none' }}
+          style={{
+            height: 'auto',
+            minHeight: 96,
+            padding: '14px 12px',
+            lineHeight: 1.65,
+            resize: 'none',
+          }}
           value={myLastWillDraft}
           placeholder="اكتب وصيتك هنا (حتى 140 حرفاً)…"
           onFocus={(e) => {
@@ -2810,6 +2861,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         onSaveGuess={(ids) => setMyGhostGuessIds(ids)}
         onUnlockReveal={() => sendAction({ type: 'ghost_unlock' })}
         onSendDeadChat={(text) => sendAction({ type: 'dead_chat', text })}
+        onOpenUnifiedGhostChat={() => {
+          setChatRequestedChannel('ghost');
+          setChatDrawerOpen(true);
+        }}
+        ghostChatCount={ghostChat.length}
       />
     ) : null;
 
@@ -2863,6 +2919,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       )}
       {myPublic && (
         <RoomChatDrawer
+          open={chatDrawerOpen}
+          onClose={() => {
+            setChatDrawerOpen(false);
+            setChatRequestedChannel(null);
+          }}
+          requestedChannel={chatRequestedChannel}
           playMode={snapshot.playMode}
           stage={snapshot.stage}
           activeNightStep={snapshot.activeNightStep}
@@ -2880,52 +2942,103 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     </>
   );
 
-  const localMuteBtn =
-    snapshot.playMode === 'remote' ? (
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label={localNarratorMuted ? 'تشغيل صوت الراوي على جهازي' : 'كتم صوت الراوي على جهازي'}
-        title={localNarratorMuted ? 'تشغيل صوت الراوي' : 'كتم صوت الراوي'}
-        onClick={() => {
-          unlockNarratorAudio();
-          setLocalNarratorMuted((prev) => {
-            const next = !prev;
-            if (next) stopNarrator();
-            return next;
-          });
-        }}
-        style={{
-          color: localNarratorMuted ? 'var(--text-muted)' : 'var(--brass)',
-          borderColor: localNarratorMuted ? 'var(--border-subtle)' : 'var(--brass-border)',
-        }}
+  const canOpenRoomChat = Boolean(
+    myPublic && (snapshot.playMode === 'remote' || !myPublic.alive)
+  );
+  const visibleChatMessages = [
+    ...(snapshot.playMode === 'remote' ? publicChat : []),
+    ...(snapshot.playMode === 'remote' &&
+    myPublic?.alive &&
+    privateRole &&
+    isMafiaTeam(privateRole.role) &&
+    snapshot.stage === 'night' &&
+    snapshot.activeNightStep === 'mafia'
+      ? mafiaChat
+      : []),
+    ...(!myPublic?.alive ? ghostChat : []),
+  ];
+  const unreadChatCount =
+    myPublic && !chatDrawerOpen
+      ? countUnreadChatMessages(visibleChatMessages, myPublic.id, seenChatIds)
+      : 0;
+
+  const chatHeaderBtn = canOpenRoomChat ? (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label="فتح الشات"
+      title="الشات"
+      onClick={() => {
+        setChatRequestedChannel(null);
+        setChatDrawerOpen(true);
+      }}
+      style={{ position: 'relative' }}
+    >
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
       >
-        <svg
-          width="17"
-          height="17"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </svg>
+      {unreadChatCount > 0 && (
+        <span
+          className="tabular"
+          style={{
+            position: 'absolute',
+            top: -4,
+            left: -4,
+            minWidth: 18,
+            height: 18,
+            paddingInline: 4,
+            borderRadius: 999,
+            background: 'var(--crimson)',
+            color: '#fff',
+            fontSize: 10,
+            fontWeight: 700,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
         >
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-          {localNarratorMuted ? (
-            <>
-              <line x1="23" y1="9" x2="17" y2="15" />
-              <line x1="17" y1="9" x2="23" y2="15" />
-            </>
-          ) : (
-            <>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-            </>
-          )}
-        </svg>
-      </button>
-    ) : null;
+          {unreadChatCount > 99 ? '99+' : unreadChatCount}
+        </span>
+      )}
+    </button>
+  ) : null;
+
+  const unifiedSoundBtn = (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={localNarratorMuted ? 'تشغيل الصوت والراوي' : 'كتم الصوت والراوي'}
+      title={localNarratorMuted ? 'تشغيل الصوت' : 'كتم الصوت'}
+      onClick={() => {
+        unlockNarratorAudio();
+        setLocalNarratorMuted((prev) => {
+          const next = !prev;
+          setSoundMuted(next);
+          if (next) stopNarrator();
+          return next;
+        });
+      }}
+    >
+      {localNarratorMuted ? <VolumeOffIcon size={17} /> : <VolumeOnIcon size={17} />}
+    </button>
+  );
+
+  const roomHeaderControls = (
+    <div className="row-center" style={{ gap: 6 }}>
+      {chatHeaderBtn}
+      {unifiedSoundBtn}
+    </div>
+  );
 
   const quickRoleTooltipNode =
     privateRole && myPublic?.alive ? (() => {
@@ -3145,7 +3258,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       <>
         <TopBar
           title={`غرفة ${snapshot.roomCode}`}
-          endSlot={localMuteBtn}
+          endSlot={roomHeaderControls}
+          showSoundToggle={false}
           onExit={requestLeaveRoom}
         />
         {connectionBannerNode}
@@ -3898,7 +4012,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               جاهز: {snapshot.readyPlayerIds.length} من {snapshot.players.length}
             </span>
           }
-          endSlot={quickHideBtn}
+          endSlot={
+            <div className="row-center" style={{ gap: 6 }}>
+              {roomHeaderControls}
+              {quickHideBtn}
+            </div>
+          }
+          showSoundToggle={false}
           onExit={() => setConfirmLeaveOpen(true)}
         />
         <main className="screen" style={{ paddingTop: 16 }}>
@@ -3959,7 +4079,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           startSlot={<span className="text-secondary tabular">الليلة {snapshot.round}</span>}
           endSlot={
             <div className="row-center" style={{ gap: 6 }}>
-              {localMuteBtn}
+              {roomHeaderControls}
               {quickHideBtn}
               <span className="phase-badge night">
                 <MoonIcon size={15} />
@@ -3967,6 +4087,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               </span>
             </div>
           }
+          showSoundToggle={false}
           onExit={requestLeaveRoom}
         />
         {connectionBannerNode}
@@ -4176,7 +4297,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                         const muterBlocked =
                           step === 'muter' && snapshot.lastMutedTargetId === p.id;
                         const blocked = doctorBlocked || muterBlocked;
-                        const active = nightTargets.includes(p.id);
+                        const isSingleTarget = !(step === 'mafia' && maxKills === 2);
+                        const active = isSingleTarget
+                          ? nightTargets[0] === p.id
+                          : nightTargets.includes(p.id);
                         const mafiaDraftPickers =
                           step === 'mafia' && snapshot.playMode === 'remote'
                             ? Object.entries(mafiaDrafts)
@@ -4190,9 +4314,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                             disabled={blocked}
                             className={`player-row selectable ${active ? 'selected' : ''}`}
                             style={blocked ? { opacity: 0.45 } : undefined}
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.currentTarget.blur();
                               let nextTargets: string[];
-                              if (step === 'mafia' && maxKills === 2) {
+                              if (!isSingleTarget) {
                                 nextTargets = nightTargets.includes(p.id)
                                   ? nightTargets.filter((x) => x !== p.id)
                                   : nightTargets.length >= 2
@@ -4225,9 +4350,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                               <span className="text-muted">حُمِيَ الليلة الماضية</span>
                             ) : muterBlocked ? (
                               <span className="text-muted">أُخرِس الليلة الماضية</span>
-                            ) : (
-                              active && <CheckIcon size={18} />
-                            )}
+                            ) : active ? (
+                              <CheckIcon key={`chk-${p.id}`} size={18} />
+                            ) : null}
                           </button>
                         );
                       })}
@@ -4280,8 +4405,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       <>
         <TopBar
           startSlot={<span className="text-secondary tabular">الجولة {snapshot.round}</span>}
+          endSlot={roomHeaderControls}
+          showSoundToggle={false}
           onExit={requestLeaveRoom}
         />
+        {connectionBannerNode}
         <main className="screen" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}>
           <div className="dossier-masthead">
             <SunriseIcon size={16} />
@@ -4360,6 +4488,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           startSlot={<span className="text-secondary tabular">الجولة {snapshot.round}</span>}
           endSlot={
             <div className="row-center" style={{ gap: 6 }}>
+              {roomHeaderControls}
               {quickHideBtn}
               <span className="phase-badge">
                 <SunIcon size={15} />
@@ -4367,6 +4496,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               </span>
             </div>
           }
+          showSoundToggle={false}
           onExit={requestLeaveRoom}
         />
         {connectionBannerNode}
@@ -4555,7 +4685,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               {snapshot.votedPlayerIds.length} من {aliveList.length}
             </span>
           }
-          endSlot={quickHideBtn}
+          endSlot={
+            <div className="row-center" style={{ gap: 6 }}>
+              {roomHeaderControls}
+              {quickHideBtn}
+            </div>
+          }
+          showSoundToggle={false}
           onExit={() => setConfirmLeaveOpen(true)}
         />
         {connectionBannerNode}
@@ -4682,7 +4818,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
     return (
       <>
-        <TopBar title="نتيجة التصويت" onExit={requestLeaveRoom} />
+        <TopBar
+          title="نتيجة التصويت"
+          endSlot={roomHeaderControls}
+          showSoundToggle={false}
+          onExit={requestLeaveRoom}
+        />
+        {connectionBannerNode}
         <main className="screen" style={{ paddingTop: 20 }}>
           <div className={`surface-card ${eliminated ? 'accent-tint' : 'elevated'} stack-sm`} style={{ textAlign: 'center', padding: 24 }}>
             <h2 className="heading-xl">
@@ -4783,7 +4925,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     const aliveList = snapshot.players.filter((p) => p.alive);
     return (
       <>
-        <TopBar title="انتقام الصياد" onExit={requestLeaveRoom} />
+        <TopBar
+          title="انتقام الصياد"
+          endSlot={roomHeaderControls}
+          showSoundToggle={false}
+          onExit={requestLeaveRoom}
+        />
+        {connectionBannerNode}
         <main className="screen" style={{ paddingTop: 20 }}>
           {!isMeHunter ? (
             <div className="stack-sm" style={{ marginBlock: 'auto', textAlign: 'center' }}>
@@ -4845,7 +4993,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
     return (
       <>
-        <TopBar title="نهاية اللعبة" onExit={requestLeaveRoom} />
+        <TopBar
+          title="نهاية اللعبة"
+          endSlot={roomHeaderControls}
+          showSoundToggle={false}
+          onExit={requestLeaveRoom}
+        />
+        {connectionBannerNode}
         <main className="screen" style={{ paddingTop: 20 }}>
           <div className="surface-card brass-tint stack-sm" style={{ textAlign: 'center', alignItems: 'center', padding: 24 }}>
             <TrophyIcon size={34} />

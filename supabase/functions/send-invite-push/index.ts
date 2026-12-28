@@ -241,7 +241,13 @@ Deno.serve(async (req) => {
                         token: sub.fcm_token,
                         notification: { title: pushTitle, body: pushBody },
                         data: { roomCode, autoJoin: '1', url: targetUrl },
-                        android: { priority: 'HIGH' },
+                        android: {
+                          priority: 'HIGH',
+                          notification: {
+                            channel_id: 'laylat_almafia_invites',
+                            sound: 'default',
+                          },
+                        },
                       },
                     }),
                   }

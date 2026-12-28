@@ -14,7 +14,7 @@ export function isAndroidFirebaseConfigured(): boolean {
   return typeof __ANDROID_FIREBASE_CONFIGURED__ !== 'undefined' && __ANDROID_FIREBASE_CONFIGURED__ === true;
 }
 
-function isCapacitorNativeAndroid(): boolean {
+export function isCapacitorNativeAndroid(): boolean {
   if (typeof window === 'undefined') return false;
   const cap = (window as unknown as {
     Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };

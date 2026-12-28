@@ -3,6 +3,8 @@ import { playConfirm } from '../../audio/soundEngine';
 import {
   enablePushNotifications,
   getPushPermissionState,
+  isAndroidFirebaseConfigured,
+  isCapacitorNativeAndroid,
   type PushPermissionState,
 } from '../../services/pushService';
 import {
@@ -36,18 +38,28 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
   const [tab, setTab] = useState<'friends' | 'recent'>('friends');
   const [codeInput, setCodeInput] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [pushState, setPushState] = useState<PushPermissionState>(() =>
     getPushPermissionState()
   );
   const [enablingPush, setEnablingPush] = useState(false);
   const [busy, setBusy] = useState(false);
+  const androidInAppOnly =
+    isCapacitorNativeAndroid() && !isAndroidFirebaseConfigured();
 
   const showStatus = (msg: string) => {
     setStatusMsg(msg);
     window.setTimeout(() => {
       setStatusMsg((cur) => (cur === msg ? null : cur));
     }, 3500);
+  };
+
+  const showPushStatus = (msg: string) => {
+    setPushStatusMsg(msg);
+    window.setTimeout(() => {
+      setPushStatusMsg((cur) => (cur === msg ? null : cur));
+    }, 4000);
   };
 
   if (!isSocialConfigured()) {
@@ -96,7 +108,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
       const res = await enablePushNotifications(profile.id);
       setPushState(res.state);
       if (res.ok) playConfirm();
-      showStatus(res.message);
+      showPushStatus(res.message);
     } finally {
       setEnablingPush(false);
     }
@@ -148,7 +160,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
               {profile.friend_code}
             </span>
           </div>
-          <div className="row-center" style={{ gap: 6 }}>
+          <div className="row-center" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <button
               type="button"
               className="btn btn-secondary"
@@ -157,21 +169,60 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
             >
               {copiedCode ? 'تم النسخ' : 'نسخ الكود'}
             </button>
-            <button
-              type="button"
-              className={`btn ${pushState === 'granted' ? 'btn-ghost' : 'btn-primary'}`}
-              style={{ minHeight: 34, paddingInline: 12, fontSize: 12.5 }}
-              disabled={enablingPush || pushState === 'granted'}
-              onClick={handleEnablePush}
-            >
-              {enablingPush
-                ? 'جاري التفعيل…'
-                : pushState === 'granted'
-                ? 'الإشعارات مفعّلة'
-                : 'تفعيل الإشعارات'}
-            </button>
+            {androidInAppOnly ? (
+              <span
+                className="row-center"
+                style={{
+                  gap: 5,
+                  minHeight: 34,
+                  paddingInline: 10,
+                  borderRadius: 8,
+                  fontSize: 12,
+                  color: 'var(--brass)',
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--brass-border)',
+                }}
+              >
+                <CheckIcon size={14} />
+                <span>الإشعارات داخل التطبيق مفعّلة</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className={`btn ${pushState === 'granted' ? 'btn-ghost' : 'btn-secondary'}`}
+                style={{
+                  minHeight: 34,
+                  paddingInline: 12,
+                  fontSize: 12.5,
+                  borderColor:
+                    pushState === 'granted' ? 'var(--border-subtle)' : 'var(--brass-border)',
+                  color: pushState === 'granted' ? 'var(--text-muted)' : 'var(--brass)',
+                }}
+                disabled={enablingPush || pushState === 'granted'}
+                onClick={handleEnablePush}
+              >
+                {enablingPush
+                  ? 'جاري التفعيل…'
+                  : pushState === 'granted'
+                  ? 'الإشعارات مفعّلة'
+                  : 'تفعيل الإشعارات'}
+              </button>
+            )}
           </div>
         </div>
+        {pushStatusMsg && (
+          <div
+            style={{
+              fontSize: 12,
+              lineHeight: 1.5,
+              color: 'var(--brass)',
+              paddingTop: 6,
+              borderTop: '1px solid var(--border-subtle)',
+            }}
+          >
+            {pushStatusMsg}
+          </div>
+        )}
         {pushState === 'ios_needs_pwa' && (
           <span className="text-muted" style={{ fontSize: 12, lineHeight: 1.5 }}>
             لتصلك الدعوات على الآيفون، أضف اللعبة للشاشة الرئيسية أولاً عبر زر المشاركة.

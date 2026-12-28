@@ -18,6 +18,8 @@ interface GhostPanelProps {
   onSaveGuess: (ids: string[]) => void;
   onUnlockReveal: () => void;
   onSendDeadChat: (text: string) => void;
+  onOpenUnifiedGhostChat?: () => void;
+  ghostChatCount?: number;
 }
 
 export const GhostPanel: React.FC<GhostPanelProps> = ({
@@ -31,6 +33,8 @@ export const GhostPanel: React.FC<GhostPanelProps> = ({
   onSaveGuess,
   onUnlockReveal,
   onSendDeadChat,
+  onOpenUnifiedGhostChat,
+  ghostChatCount = 0,
 }) => {
   const [privacyCover, setPrivacyCover] = useState(false);
   const [pickedGuess, setPickedGuess] = useState<string[]>(myGuessIds);
@@ -174,15 +178,28 @@ export const GhostPanel: React.FC<GhostPanelProps> = ({
             >
               بث الليل ({liveFeed.length})
             </button>
+            {!onOpenUnifiedGhostChat && (
+              <button
+                type="button"
+                className={`segment-btn ${activeTab === 'chat' ? 'active' : ''}`}
+                style={{ fontSize: 13 }}
+                onClick={() => setActiveTab('chat')}
+              >
+                شات الموتى ({deadChat.length})
+              </button>
+            )}
+          </div>
+
+          {onOpenUnifiedGhostChat && (
             <button
               type="button"
-              className={`segment-btn ${activeTab === 'chat' ? 'active' : ''}`}
-              style={{ fontSize: 13 }}
-              onClick={() => setActiveTab('chat')}
+              className="btn btn-secondary btn-full"
+              style={{ minHeight: 38, fontSize: 13 }}
+              onClick={onOpenUnifiedGhostChat}
             >
-              شات الموتى ({deadChat.length})
+              فتح شات الأشباح ({ghostChatCount})
             </button>
-          </div>
+          )}
 
           {activeTab === 'roles' && (
             <div className="stack-xs">
