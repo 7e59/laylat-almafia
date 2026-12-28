@@ -611,30 +611,32 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                 </button>
               </div>
 
-              <div className="surface-card elevated stack-xs">
-                <span style={{ fontWeight: 500, fontSize: 14 }}>أسلوب نصوص الراوي</span>
-                <div className="segment-row">
-                  {(
-                    [
-                      { id: 'cinematic', label: 'فصحى سينمائية' },
-                      { id: 'witty', label: 'خفيف وساخر' },
-                      { id: 'gulf', label: 'خليجي بسيط' },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      className={`segment-btn ${
-                        settings.narratorStyle === st.id ? 'active' : ''
-                      }`}
-                      style={{ fontSize: 12 }}
-                      onClick={() => update({ narratorStyle: st.id })}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
+              {settings.nightMode !== 'voice_auto' && (
+                <div className="surface-card elevated stack-xs">
+                  <span style={{ fontWeight: 500, fontSize: 14 }}>أسلوب نصوص الراوي</span>
+                  <div className="segment-row">
+                    {(
+                      [
+                        { id: 'cinematic', label: 'فصحى سينمائية' },
+                        { id: 'witty', label: 'خفيف وساخر' },
+                        { id: 'gulf', label: 'خليجي بسيط' },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className={`segment-btn ${
+                          settings.narratorStyle === st.id ? 'active' : ''
+                        }`}
+                        style={{ fontSize: 12 }}
+                        onClick={() => update({ narratorStyle: st.id })}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {settings.votingMode === 'secret' && (
                 <div className="rule-row">

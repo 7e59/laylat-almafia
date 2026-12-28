@@ -942,7 +942,7 @@ export function resolveDayVotes(
       eliminated.eliminatedReason = 'day_vote';
 
       timelineEvents.push(
-        `أُقصي ${eliminated.name} (${ROLES[eliminated.role].name}) بالتصويت النهاري`
+        `تم إقصاء ${eliminated.name} (${ROLES[eliminated.role].name}) بالتصويت النهاري`
       );
 
       heartbrokenLoverIds = applyLoverCascade(

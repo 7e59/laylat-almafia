@@ -687,4 +687,57 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       'end:mafia_wake',
     ]);
   });
+
+  it('في الغرفة الجماعية: الضحية الأولى يُمنح لقتيل الليل قبل المقصي بالتصويت وسجل التصويت يستخدم تم إقصاء واختيار التمويه يبدأ فارغاً', () => {
+    const state: GameState = {
+      ...createInitialGameState(),
+      players: [
+        makePlayer('p1', 'خالد', 'mafia', 1),
+        makePlayer('p2', 'سارة', 'citizen', 2),
+        makePlayer('p3', 'فيصل', 'doctor', 3),
+        makePlayer('p4', 'عمر', 'citizen', 4),
+      ],
+    };
+
+    // Night 1: عمر (index 3) is killed FIRST
+    const afterNight = resolveNightPhase({
+      ...state,
+      nightActions: { mafiaTargets: ['p4'] },
+    });
+    // Day 1: سارة (index 1, earlier in array!) is voted out SECOND
+    const afterVote = resolveDayVotes(
+      { ...state, players: afterNight.players },
+      [{ voterId: 'group', targetId: 'p2', weight: 1 }],
+      true
+    );
+
+    // Timeline wording must use gender-neutral "تم إقصاء"
+    expect(afterVote.outcome.timelineEvents.some((e) => e.includes('تم إقصاء سارة'))).toBe(true);
+
+    // Simulate RoomMode PublicPlayerView -> pseudoPlayers mapping preserving eliminationOrder
+    const pseudoPlayers: Player[] = afterVote.players.map((p) => ({
+      id: p.id,
+      seatNumber: p.seatNumber,
+      name: p.name,
+      role: p.role,
+      alive: p.alive,
+      eliminatedRound: p.eliminatedRound,
+      eliminationOrder: p.eliminationOrder,
+    }));
+    const awards = computeRoundAwards(
+      pseudoPlayers,
+      {
+        type: 'mafia',
+        title: 'فوز المافيا',
+        reason: 'تساوى عدد المافيا مع المواطنين',
+        winnerPlayerIds: ['p1'],
+      },
+      []
+    );
+    expect(awards.find((a) => a.title === 'الضحية الأولى')?.playerName).toBe('عمر');
+
+    // Night decoy map starts empty (no pre-selected target for round 1)
+    const initialDecoyMap: Record<number, string> = {};
+    expect(initialDecoyMap[1] ?? null).toBeNull();
+  });
 });

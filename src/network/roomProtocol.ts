@@ -39,6 +39,7 @@ export interface PublicPlayerView {
   isHost: boolean;
   connected: boolean;
   eliminatedRound?: number;
+  eliminationOrder?: number;
   revealedRole?: RoleId;
   revealedLastWill?: string;
 }

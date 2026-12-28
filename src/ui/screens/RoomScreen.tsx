@@ -501,6 +501,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               isHost: peer?.peerId === 'HOST',
               connected: peer?.connected ?? false,
               eliminatedRound: p.eliminatedRound,
+              eliminationOrder: p.eliminationOrder,
               revealedRole: getPublicRevealedRole(
                 p,
                 isGameOver,
@@ -635,9 +636,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
     const steps = getActiveStepsForNight(hs.players, hs.round);
 
-    for (let sIdx = 0; sIdx < steps.length; sIdx++) {
-      const step = steps[sIdx];
-      const isLastNightStep = sIdx >= steps.length - 1;
+    for (const step of steps) {
       if (hs.stage !== 'night') return;
 
       hs.activeNightStep = step;
@@ -672,12 +671,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       broadcastState();
 
       if (voiceEnabledRef.current) {
-        // Stop any residual audio, brief 150ms silence, play sleep clip fully, then safety gap
+        // Stop any residual audio, brief 150ms silence, play sleep clip fully, then 1.4s safety pause
         stopNarrator();
         await sleep(150);
         await playNarratorClip(stepSleepClip(step));
-        // Tail buffer (~250ms) + calm eyes-closed safety pause before next role (or Dawn)
-        await sleep(isLastNightStep ? 400 : 1400);
+        // Tail buffer + calm eyes-closed safety pause before next role OR before Dawn
+        await sleep(1400);
       } else {
         await sleep(900);
       }
@@ -1573,6 +1572,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setGhostLiveFeed([]);
     setDeadChat([]);
     setMyGhostGuessIds([]);
+    setNightDecoyGuesses({});
     setMyLastWillDraft('');
     setTimelineOpen(false);
     hs.peers = hs.peers.filter((p) => p.connected || p.peerId === 'HOST');
@@ -1620,6 +1620,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setGhostLiveFeed([]);
     setDeadChat([]);
     setMyGhostGuessIds([]);
+    setNightDecoyGuesses({});
     setMyLastWillDraft('');
     setTimelineOpen(false);
     hs.readyPlayerIds = new Set();
@@ -1644,6 +1645,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   };
 
   const handleHostAdvanceFromNightResult = () => {
+    stopNarrator();
     const hs = hostStateRef.current;
     if (hs.winner) {
       hs.stage = 'game_over';
@@ -1737,6 +1739,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setHunterSelection(null);
     if (snapshot?.stage !== 'night') {
       setPrivateFeedback(null);
+    }
+    if (snapshot?.stage === 'night' && snapshot.activeNightStep === null) {
+      // Clear decoy selection for the newly starting night so nothing is ever pre-selected
+      setNightDecoyGuesses((prev) => {
+        if (!(snapshot.round in prev)) return prev;
+        const next = { ...prev };
+        delete next[snapshot.round];
+        return next;
+      });
     }
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -2888,34 +2899,36 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     </button>
                   </div>
 
-                  <div className="stack-xs" style={{ paddingTop: 4 }}>
-                    <span className="section-label" style={{ fontSize: 14 }}>
-                      أسلوب نصوص الراوي
-                    </span>
-                    <div className="segment-row">
-                      {(
-                        [
-                          { id: 'cinematic', label: 'فصحى سينمائية' },
-                          { id: 'witty', label: 'خفيف وساخر' },
-                          { id: 'gulf', label: 'خليجي بسيط' },
-                        ] as { id: NarratorStyle; label: string }[]
-                      ).map((st) => (
-                        <button
-                          key={st.id}
-                          type="button"
-                          className={`segment-btn ${
-                            lobbySettings.narratorStyle === st.id ? 'active' : ''
-                          }`}
-                          style={{ fontSize: 12 }}
-                          onClick={() =>
-                            handleHostUpdateSettings({ narratorStyle: st.id })
-                          }
-                        >
-                          {st.label}
-                        </button>
-                      ))}
+                  {!voiceEnabled && (
+                    <div className="stack-xs" style={{ paddingTop: 4 }}>
+                      <span className="section-label" style={{ fontSize: 14 }}>
+                        أسلوب نصوص الراوي
+                      </span>
+                      <div className="segment-row">
+                        {(
+                          [
+                            { id: 'cinematic', label: 'فصحى سينمائية' },
+                            { id: 'witty', label: 'خفيف وساخر' },
+                            { id: 'gulf', label: 'خليجي بسيط' },
+                          ] as { id: NarratorStyle; label: string }[]
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            className={`segment-btn ${
+                              lobbySettings.narratorStyle === st.id ? 'active' : ''
+                            }`}
+                            style={{ fontSize: 12 }}
+                            onClick={() =>
+                              handleHostUpdateSettings({ narratorStyle: st.id })
+                            }
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             )}
@@ -3925,6 +3938,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       role: p.revealedRole ?? 'citizen',
       alive: p.alive,
       eliminatedRound: p.eliminatedRound,
+      eliminationOrder: p.eliminationOrder,
     }));
     const awards = computeRoundAwards(pseudoPlayers, snapshot.winner, snapshot.history);
 

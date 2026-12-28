@@ -182,10 +182,11 @@ async function synthesizeClip(text, attempt = 1) {
 
 function masterWithFfmpeg(inputPath, outputMp3Path) {
   const filterChain = [
-    'silenceremove=start_periods=1:start_duration=0.04:start_threshold=-45dB',
+    'silenceremove=start_periods=1:start_duration=0.04:start_threshold=-50dB:start_silence=0.04',
     'areverse',
-    'silenceremove=start_periods=1:start_duration=0.04:start_threshold=-45dB',
+    'silenceremove=start_periods=1:start_duration=0.04:start_threshold=-55dB:start_silence=0.22',
     'areverse',
+    'apad=pad_dur=0.14',
     'loudnorm=I=-16:TP=-1.5:LRA=11',
   ].join(',');
 

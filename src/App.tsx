@@ -395,6 +395,7 @@ export const App: React.FC = () => {
   };
 
   const handleAfterNightResult = () => {
+    stopNarrator();
     setGame((prev) => {
       if (prev.winner) {
         return { ...prev, phase: 'game_over' };
