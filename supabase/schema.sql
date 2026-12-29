@@ -111,13 +111,13 @@ create table if not exists public.push_subscriptions (
   updated_at timestamptz not null default now()
 );
 
-create unique index if not exists idx_push_sub_user_endpoint
-  on public.push_subscriptions (user_id, endpoint)
-  where endpoint is not null;
+alter table public.push_subscriptions
+  drop constraint if exists push_subscriptions_user_endpoint_key,
+  drop constraint if exists push_subscriptions_user_fcm_key;
 
-create unique index if not exists idx_push_sub_user_fcm
-  on public.push_subscriptions (user_id, fcm_token)
-  where fcm_token is not null;
+alter table public.push_subscriptions
+  add constraint push_subscriptions_user_endpoint_key unique (user_id, endpoint),
+  add constraint push_subscriptions_user_fcm_key unique (user_id, fcm_token);
 
 create index if not exists idx_push_sub_user on public.push_subscriptions (user_id);
 

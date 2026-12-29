@@ -110,7 +110,7 @@ export async function enablePushNotifications(
         };
       }
 
-      await client.from('push_subscriptions').upsert(
+      const { error: upsertErr } = await client.from('push_subscriptions').upsert(
         {
           user_id: userId,
           platform: 'android',
@@ -119,6 +119,13 @@ export async function enablePushNotifications(
         },
         { onConflict: 'user_id,fcm_token' }
       );
+      if (upsertErr) {
+        return {
+          ok: false,
+          state: 'default',
+          message: 'تعذّر حفظ اشتراك الإشعارات على الخادم — حاول مجدداً',
+        };
+      }
       return { ok: true, state: 'granted', message: 'تم تفعيل إشعارات الدعوات على جهازك' };
     } catch {
       return {
@@ -176,7 +183,7 @@ export async function enablePushNotifications(
     }
 
     const subJson = subscription.toJSON();
-    await client.from('push_subscriptions').upsert(
+    const { error: webUpsertErr } = await client.from('push_subscriptions').upsert(
       {
         user_id: userId,
         platform: 'web',
@@ -186,6 +193,13 @@ export async function enablePushNotifications(
       },
       { onConflict: 'user_id,endpoint' }
     );
+    if (webUpsertErr) {
+      return {
+        ok: false,
+        state: 'default',
+        message: 'تعذّر حفظ اشتراك إشعارات الويب — حاول مجدداً',
+      };
+    }
 
     return { ok: true, state: 'granted', message: 'تم تفعيل الإشعارات بنجاح — ستصلك الدعوات حتى والتطبيق مغلق' };
   } catch {

@@ -218,6 +218,7 @@ Deno.serve(async (req) => {
 
     // Optional Android FCM HTTP v1 API push
     const fcmSaJson = Deno.env.get('FCM_SERVICE_ACCOUNT_JSON');
+    const fcmStatuses: number[] = [];
     if (fcmSaJson && subs && subs.length > 0) {
       const fcmSubs = (subs as PushSubRow[]).filter(
         (s) => s.platform === 'android' && s.fcm_token
@@ -252,13 +253,14 @@ Deno.serve(async (req) => {
                     }),
                   }
                 );
+                fcmStatuses.push(fcmRes.status);
                 if (fcmRes.ok) {
                   fcmSent += 1;
                 } else if (fcmRes.status === 404 || fcmRes.status === 410) {
                   staleIds.push(sub.id);
                 }
               } catch {
-                // ignore transient FCM errors
+                fcmStatuses.push(0);
               }
             })
           );
@@ -271,7 +273,11 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ ok: true, invite, pushed: { web: webSent, android: fcmSent } }),
+      JSON.stringify({
+        ok: true,
+        invite,
+        pushed: { web: webSent, android: fcmSent, fcmStatuses },
+      }),
       {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
