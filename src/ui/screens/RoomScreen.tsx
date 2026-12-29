@@ -129,8 +129,11 @@ import {
   ensureSilentIdentity,
   fetchFriendsAndRequests,
   fetchRecentPlayers,
+  isPlaceholderDisplayName,
+  loadSavedDisplayName,
   markInviteStatus,
   recordRecentPlayers,
+  saveSavedDisplayName,
   subscribeToPresenceAndInvites,
   updateSocialDisplayName,
   type FriendEntry,
@@ -376,7 +379,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
   );
-  const [myName, setMyName] = useState(() => loadSavedRoomSession()?.name ?? '');
+  const [myName, setMyName] = useState(
+    () => loadSavedDisplayName() || loadSavedRoomSession()?.name || ''
+  );
   const [joinCode, setJoinCode] = useState(initialRoomCode);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -625,6 +630,40 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setRecentPlayers(rec);
   };
 
+  // Sync a non-placeholder name immediately to localStorage + Supabase profiles.display_name
+  const syncMyNameToProfile = (rawName: string) => {
+    const clean = rawName.trim().slice(0, 24);
+    if (!clean || isPlaceholderDisplayName(clean)) return;
+    saveSavedDisplayName(clean);
+    const prof = socialProfileRef.current;
+    if (prof) {
+      if (prof.display_name === clean) return;
+      void updateSocialDisplayName(prof.id, clean).then((res) => {
+        if (res.ok) {
+          setSocialProfile((prev) =>
+            prev && prev.id === prof.id ? { ...prev, display_name: clean } : prev
+          );
+        }
+      });
+    } else {
+      void ensureSilentIdentity(clean).then((loaded) => {
+        if (loaded) setSocialProfile(loaded);
+      });
+    }
+  };
+
+  // Debounced auto-sync (~500ms) whenever player edits "اسمك في الجلسة"
+  useEffect(() => {
+    const clean = myName.trim().slice(0, 24);
+    if (!clean || isPlaceholderDisplayName(clean)) return;
+    saveSavedDisplayName(clean);
+    if (!socialProfile?.id || socialProfile.display_name === clean) return;
+    const timer = window.setTimeout(() => {
+      syncMyNameToProfile(clean);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [myName, socialProfile?.id, socialProfile?.display_name]);
+
   // Silent anonymous identity + Realtime Presence & Room Invites (gracefully no-ops offline)
   useEffect(() => {
     let cancelled = false;
@@ -632,8 +671,17 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     void ensureSilentIdentity(myName).then((prof) => {
       if (cancelled || !prof) return;
       setSocialProfile(prof);
-      if (!myName.trim() && prof.display_name && prof.display_name !== 'لاعب') {
+      if (!myName.trim() && prof.display_name && !isPlaceholderDisplayName(prof.display_name)) {
         setMyName(prof.display_name);
+        saveSavedDisplayName(prof.display_name);
+      } else if (myName.trim() && !isPlaceholderDisplayName(myName) && prof.display_name !== myName.trim()) {
+        void updateSocialDisplayName(prof.id, myName.trim()).then((res) => {
+          if (!cancelled && res.ok) {
+            setSocialProfile((prev) =>
+              prev && prev.id === prof.id ? { ...prev, display_name: myName.trim().slice(0, 24) } : prev
+            );
+          }
+        });
       }
       void refreshSocialLists(prof.id);
       unsubscribe = subscribeToPresenceAndInvites({
@@ -1961,9 +2009,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               profileId: socialProfileRef.current?.id,
             },
           ];
-          if (socialProfileRef.current) {
-            void updateSocialDisplayName(socialProfileRef.current.id, cleanName);
-          }
+          syncMyNameToProfile(cleanName);
           setMyPlayerId('p_1');
           broadcastState();
         }
@@ -2282,9 +2328,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       reconnectId ??
       (savedSession?.roomCode === code ? savedSession.playerId : undefined);
 
-    if (socialProfileRef.current) {
-      void updateSocialDisplayName(socialProfileRef.current.id, playerNameToUse);
-    }
+    syncMyNameToProfile(playerNameToUse);
 
     const ctrl = joinHostRoom(
       code,
@@ -3042,6 +3086,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   maxLength={20}
                   placeholder="اكتب اسمك"
                   onChange={(e) => setMyName(e.target.value)}
+                  onBlur={() => syncMyNameToProfile(myName)}
                 />
               </div>
 
@@ -3153,6 +3198,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
               <FriendsPanel
                 profile={socialProfile}
+                currentDisplayName={myName}
                 friends={friends}
                 incomingRequests={incomingRequests}
                 recentPlayers={recentPlayers}
@@ -3179,6 +3225,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   maxLength={20}
                   placeholder="اكتب اسمك"
                   onChange={(e) => setMyName(e.target.value)}
+                  onBlur={() => syncMyNameToProfile(myName)}
                 />
               </div>
               {errorMsg && (
@@ -3283,6 +3330,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   maxLength={20}
                   placeholder="اكتب اسمك"
                   onChange={(e) => setMyName(e.target.value)}
+                  onBlur={() => syncMyNameToProfile(myName)}
                 />
               </div>
               <div className="stack-xs">
@@ -3947,7 +3995,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 type="button"
                 className="btn btn-primary"
                 style={{ minHeight: 38, fontSize: 13, paddingInline: 14 }}
-                onClick={() => setInviteModalOpen(true)}
+                onClick={() => {
+                  setInviteModalOpen(true);
+                  if (socialProfile) void refreshSocialLists(socialProfile.id);
+                }}
               >
                 <UsersIcon size={15} />
                 <span>دعوة الأصدقاء</span>
@@ -3990,6 +4041,16 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   .filter((id): id is string => Boolean(id))
               )
             }
+            inRoomNamesByProfileId={
+              new Map(
+                snapshot.players
+                  .filter((p) => Boolean(p.profileId))
+                  .map((p) => [p.profileId!, p.name])
+              )
+            }
+            onRefresh={() => {
+              if (socialProfile) void refreshSocialLists(socialProfile.id);
+            }}
           />
 
           {isHost && (

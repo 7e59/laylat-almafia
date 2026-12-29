@@ -9,10 +9,12 @@ import {
   type PushPermissionState,
 } from '../../services/pushService';
 import {
+  isPlaceholderDisplayName,
   isSocialConfigured,
   respondToFriendRequest,
   sendFriendRequestByCode,
   sendFriendRequestById,
+  updateSocialDisplayName,
   type FriendEntry,
   type RecentPlayerEntry,
   type SocialProfile,
@@ -21,6 +23,7 @@ import { CheckIcon, CloseIcon, UsersIcon } from '../icons/Icons';
 
 interface FriendsPanelProps {
   profile: SocialProfile | null;
+  currentDisplayName?: string;
   friends: FriendEntry[];
   incomingRequests: FriendEntry[];
   recentPlayers: RecentPlayerEntry[];
@@ -30,6 +33,7 @@ interface FriendsPanelProps {
 
 export const FriendsPanel: React.FC<FriendsPanelProps> = ({
   profile,
+  currentDisplayName,
   friends,
   incomingRequests,
   recentPlayers,
@@ -58,6 +62,12 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (profile?.id) {
+      onRefresh();
+    }
+  }, [profile?.id]);
 
   const showStatus = (msg: string) => {
     setStatusMsg(msg);
@@ -125,10 +135,17 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
     }
   };
 
+  const syncOwnNameBeforeSocialAction = async () => {
+    if (profile && currentDisplayName && !isPlaceholderDisplayName(currentDisplayName)) {
+      await updateSocialDisplayName(profile.id, currentDisplayName);
+    }
+  };
+
   const handleAddByCode = async () => {
     if (!codeInput.trim() || busy) return;
     setBusy(true);
     try {
+      await syncOwnNameBeforeSocialAction();
       const res = await sendFriendRequestByCode(profile.id, codeInput);
       if (res.ok) {
         playConfirm();
@@ -142,6 +159,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
   };
 
   const handleRespond = async (friendshipId: string, accept: boolean) => {
+    await syncOwnNameBeforeSocialAction();
     const ok = await respondToFriendRequest(friendshipId, accept);
     if (ok) {
       playConfirm();
@@ -150,6 +168,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
   };
 
   const handleAddRecent = async (peer: RecentPlayerEntry) => {
+    await syncOwnNameBeforeSocialAction();
     const res = await sendFriendRequestById(profile.id, peer.profileId, peer.displayName);
     if (res.ok) {
       playConfirm();

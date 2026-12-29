@@ -3,6 +3,7 @@ import { playConfirm } from '../../audio/soundEngine';
 import {
   getInviteCooldownRemainingSec,
   isSocialConfigured,
+  resolveFriendDisplayName,
   sendRoomInvite,
   type FriendEntry,
   type RecentPlayerEntry,
@@ -23,6 +24,8 @@ interface InviteFriendsModalProps {
   recentPlayers: RecentPlayerEntry[];
   onlineIds: Set<string>;
   inRoomProfileIds?: Set<string>;
+  inRoomNamesByProfileId?: Map<string, string>;
+  onRefresh?: () => void;
 }
 
 export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
@@ -36,6 +39,8 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
   recentPlayers,
   onlineIds,
   inRoomProfileIds,
+  inRoomNamesByProfileId,
+  onRefresh,
 }) => {
   const [tick, setTick] = useState(0);
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -43,6 +48,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    onRefresh?.();
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(id);
   }, [open]);
@@ -82,7 +88,10 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
     seen.add(f.profileId);
     combined.push({
       id: f.profileId,
-      name: f.displayName,
+      name: resolveFriendDisplayName(
+        f.displayName,
+        inRoomNamesByProfileId?.get(f.profileId)
+      ),
       isFriend: true,
       online: onlineIds.has(f.profileId),
     });
@@ -92,7 +101,10 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
     seen.add(r.profileId);
     combined.push({
       id: r.profileId,
-      name: r.displayName,
+      name: resolveFriendDisplayName(
+        r.displayName,
+        inRoomNamesByProfileId?.get(r.profileId)
+      ),
       isFriend: false,
       online: onlineIds.has(r.profileId),
     });

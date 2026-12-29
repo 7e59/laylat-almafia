@@ -32,7 +32,48 @@ export interface IncomingRoomInvite {
 }
 
 export const INVITE_COOLDOWN_MS = 30_000;
+export const ROOM_DISPLAY_NAME_KEY = 'laylat_almafia_display_name_v1';
 const inviteCooldownMap = new Map<string, number>();
+
+export function isPlaceholderDisplayName(name?: string | null): boolean {
+  const clean = (name ?? '').trim();
+  return !clean || clean === 'لاعب' || clean === 'المضيف';
+}
+
+export function loadSavedDisplayName(): string {
+  try {
+    if (typeof localStorage === 'undefined') return '';
+    return (localStorage.getItem(ROOM_DISPLAY_NAME_KEY) ?? '').trim().slice(0, 24);
+  } catch {
+    return '';
+  }
+}
+
+export function saveSavedDisplayName(name: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const clean = name.trim().slice(0, 24);
+    if (!clean || isPlaceholderDisplayName(clean)) return;
+    localStorage.setItem(ROOM_DISPLAY_NAME_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Prioritizes a friend's live in-room session name when they are already in the room
+ * (especially if their stored Supabase profile name is still the default "لاعب").
+ */
+export function resolveFriendDisplayName(
+  storedName: string,
+  liveRoomName?: string | null
+): string {
+  const live = (liveRoomName ?? '').trim();
+  if (live && !isPlaceholderDisplayName(live)) {
+    return live;
+  }
+  return storedName.trim() || 'لاعب';
+}
 
 let cachedClient: SupabaseClient | null = null;
 
@@ -118,6 +159,14 @@ export async function ensureSilentIdentity(
   if (!client) return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
 
+  const preferredClean = (preferredName ?? '').trim().slice(0, 24);
+  const localSaved = loadSavedDisplayName();
+  const bestCandidate = !isPlaceholderDisplayName(preferredClean)
+    ? preferredClean
+    : !isPlaceholderDisplayName(localSaved)
+    ? localSaved
+    : '';
+
   try {
     let {
       data: { session },
@@ -125,8 +174,8 @@ export async function ensureSilentIdentity(
 
     if (!session) {
       const signInRes = await client.auth.signInAnonymously({
-        options: preferredName?.trim()
-          ? { data: { display_name: preferredName.trim().slice(0, 24) } }
+        options: bestCandidate
+          ? { data: { display_name: bestCandidate } }
           : undefined,
       });
       if (signInRes.error || !signInRes.data.session) return null;
@@ -141,17 +190,21 @@ export async function ensureSilentIdentity(
       .maybeSingle();
 
     if (existing) {
-      const cleanName = preferredName?.trim().slice(0, 24);
       const patch: Record<string, string> = { last_seen_at: new Date().toISOString() };
-      if (cleanName && cleanName !== existing.display_name) {
-        patch.display_name = cleanName;
+      if (bestCandidate && bestCandidate !== existing.display_name) {
+        patch.display_name = bestCandidate;
+      } else if (!bestCandidate && !isPlaceholderDisplayName(existing.display_name)) {
+        saveSavedDisplayName(existing.display_name);
       }
-      const { data: updated } = await client
+      const { data: updated, error: updErr } = await client
         .from('profiles')
         .update(patch)
         .eq('id', userId)
         .select('id, display_name, friend_code, last_seen_at')
         .single();
+      if (updErr) {
+        console.warn('[social] profile sync failed:', updErr.message);
+      }
       return (updated as SocialProfile | null) ?? (existing as SocialProfile);
     }
 
@@ -159,7 +212,7 @@ export async function ensureSilentIdentity(
       .from('profiles')
       .insert({
         id: userId,
-        display_name: preferredName?.trim().slice(0, 24) || 'لاعب',
+        display_name: bestCandidate || 'لاعب',
       })
       .select('id, display_name, friend_code, last_seen_at')
       .single();
@@ -173,17 +226,27 @@ export async function ensureSilentIdentity(
 export async function updateSocialDisplayName(
   profileId: string,
   name: string
-): Promise<void> {
+): Promise<{ ok: boolean; displayName?: string; error?: string }> {
   const client = getSupabaseClient();
   const clean = name.trim().slice(0, 24);
-  if (!client || !clean) return;
+  if (!clean || isPlaceholderDisplayName(clean)) {
+    return { ok: false, error: 'empty_or_placeholder' };
+  }
+  saveSavedDisplayName(clean);
+  if (!client || !profileId) return { ok: false, error: 'not_configured' };
   try {
-    await client
+    const { error } = await client
       .from('profiles')
       .update({ display_name: clean, last_seen_at: new Date().toISOString() })
       .eq('id', profileId);
-  } catch {
-    // ignore offline errors
+    if (error) {
+      console.warn('[social] updateSocialDisplayName error:', error.message);
+      return { ok: false, error: error.message };
+    }
+    return { ok: true, displayName: clean };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'network_error';
+    return { ok: false, error: msg };
   }
 }
 

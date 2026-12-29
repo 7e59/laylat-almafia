@@ -1693,4 +1693,46 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(formatMmSs(125)).toBe('02:05');
     expect(formatMmSs(0)).toBe('00:00');
   });
+
+  it('مزامنة اسم الجلسة (display_name): يحفظ الاسم المخصص محلياً ويتجاهل القيم الافتراضية، ويعرض الاسم الحي للصديق داخل الغرفة', async () => {
+    const store = new Map<string, string>();
+    const prevLs = (globalThis as unknown as { localStorage?: unknown }).localStorage;
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    try {
+      const {
+        isPlaceholderDisplayName,
+        loadSavedDisplayName,
+        resolveFriendDisplayName,
+        saveSavedDisplayName,
+        updateSocialDisplayName,
+      } = await import('../services/socialClient');
+
+      expect(isPlaceholderDisplayName('')).toBe(true);
+      expect(isPlaceholderDisplayName('لاعب')).toBe(true);
+      expect(isPlaceholderDisplayName('المضيف')).toBe(true);
+      expect(isPlaceholderDisplayName('دانه')).toBe(false);
+
+      // Default placeholder should never overwrite saved name
+      saveSavedDisplayName('دانه');
+      expect(loadSavedDisplayName()).toBe('دانه');
+      saveSavedDisplayName('لاعب');
+      expect(loadSavedDisplayName()).toBe('دانه');
+
+      // updateSocialDisplayName persists valid name and rejects placeholder
+      const placeholderRes = await updateSocialDisplayName('uid-1', 'لاعب');
+      expect(placeholderRes.ok).toBe(false);
+      expect(placeholderRes.error).toBe('empty_or_placeholder');
+
+      // Live in-room name takes priority over stale "لاعب" in InviteFriendsModal
+      expect(resolveFriendDisplayName('لاعب', 'دانه')).toBe('دانه');
+      expect(resolveFriendDisplayName('دانه', undefined)).toBe('دانه');
+      expect(resolveFriendDisplayName('خالد', 'لاعب')).toBe('خالد');
+    } finally {
+      (globalThis as unknown as { localStorage?: unknown }).localStorage = prevLs;
+    }
+  });
 });
