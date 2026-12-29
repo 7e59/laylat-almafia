@@ -1,11 +1,34 @@
 import { getSupabaseClient } from './socialClient';
 
+export const PUSH_ENABLED_STORAGE_KEY = 'laylat_push_enabled';
+
 export type PushPermissionState =
   | 'granted'
   | 'denied'
   | 'default'
   | 'ios_needs_pwa'
   | 'unsupported';
+
+function readStoredPushEnabled(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(PUSH_ENABLED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeStoredPushEnabled(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (enabled) {
+      localStorage.setItem(PUSH_ENABLED_STORAGE_KEY, '1');
+    } else {
+      localStorage.removeItem(PUSH_ENABLED_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function isAndroidFirebaseConfigured(): boolean {
   const override = (import.meta.env?.VITE_ANDROID_FIREBASE_CONFIGURED ?? '').trim().toLowerCase();
@@ -37,12 +60,46 @@ export function isIosSafariNotStandalone(): boolean {
 
 export function getPushPermissionState(): PushPermissionState {
   if (typeof window === 'undefined') return 'unsupported';
-  if (isCapacitorNativeAndroid()) return 'default';
+  if (isCapacitorNativeAndroid()) {
+    return readStoredPushEnabled() ? 'granted' : 'default';
+  }
   if (isIosSafariNotStandalone()) return 'ios_needs_pwa';
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
     return 'unsupported';
   }
+  if (Notification.permission === 'granted' || readStoredPushEnabled()) {
+    return Notification.permission === 'denied' ? 'denied' : 'granted';
+  }
   return Notification.permission;
+}
+
+/**
+ * Authoritative async check used on mount (especially on Capacitor Android Native)
+ * so the "تفعيل الإشعارات" button stays hidden after permission was granted without flicker.
+ */
+export async function resolvePushPermissionState(): Promise<PushPermissionState> {
+  const initial = getPushPermissionState();
+  if (!isCapacitorNativeAndroid()) {
+    return initial;
+  }
+  if (!isAndroidFirebaseConfigured()) {
+    return 'unsupported';
+  }
+  try {
+    const { PushNotifications } = await import('@capacitor/push-notifications');
+    const perm = await PushNotifications.checkPermissions();
+    if (perm.receive === 'granted') {
+      writeStoredPushEnabled(true);
+      return 'granted';
+    }
+    if (perm.receive === 'denied') {
+      writeStoredPushEnabled(false);
+      return 'denied';
+    }
+    return readStoredPushEnabled() ? 'granted' : 'default';
+  } catch {
+    return initial;
+  }
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
@@ -126,6 +183,7 @@ export async function enablePushNotifications(
           message: 'تعذّر حفظ اشتراك الإشعارات على الخادم — حاول مجدداً',
         };
       }
+      writeStoredPushEnabled(true);
       return { ok: true, state: 'granted', message: 'تم تفعيل إشعارات الدعوات على جهازك' };
     } catch {
       return {
@@ -201,6 +259,7 @@ export async function enablePushNotifications(
       };
     }
 
+    writeStoredPushEnabled(true);
     return { ok: true, state: 'granted', message: 'تم تفعيل الإشعارات بنجاح — ستصلك الدعوات حتى والتطبيق مغلق' };
   } catch {
     return {
@@ -218,10 +277,12 @@ export function bindNativePushClickListener(
   onOpenRoom: (roomCode: string) => void
 ): () => void {
   if (!isCapacitorNativeAndroid() || !isAndroidFirebaseConfigured()) return () => {};
+  let cancelled = false;
   let removeHandle: { remove: () => Promise<void> } | null = null;
   void import('@capacitor/push-notifications')
     .then(({ PushNotifications }) =>
       PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+        if (cancelled) return;
         const data = action.notification?.data as { roomCode?: string } | undefined;
         const code = (data?.roomCode ?? '').replace(/\D/g, '').slice(0, 4);
         if (code.length === 4) {
@@ -230,13 +291,19 @@ export function bindNativePushClickListener(
       })
     )
     .then((handle) => {
-      removeHandle = handle;
+      if (cancelled) {
+        void handle.remove();
+      } else {
+        removeHandle = handle;
+      }
     })
     .catch(() => {
       // ignore if native push not configured
     });
 
   return () => {
+    cancelled = true;
     void removeHandle?.remove();
+    removeHandle = null;
   };
 }

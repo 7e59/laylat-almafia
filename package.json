@@ -1,6 +1,6 @@
 {
   "name": "laylat-almafia",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "private": true,
   "description": "لعبة مافيا عربية مفتوحة المصدر ومجانية بالكامل للعب الجماعي على جهاز واحد (Pass-and-Play)",
   "license": "MIT",
@@ -22,7 +22,6 @@
     "@capacitor/push-notifications": "^7.0.7",
     "@supabase/supabase-js": "^2.121.0",
     "@types/qrcode": "^1.5.6",
-    "peerjs": "^1.5.5",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

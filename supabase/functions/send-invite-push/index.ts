@@ -141,6 +141,36 @@ Deno.serve(async (req) => {
 
     const senderName = (body.senderName ?? '').trim().slice(0, 24) || 'صديقك';
 
+    // 1.5 Verify sender is allowed to invite receiver (accepted friend or recent player)
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const [{ data: friendRel }, { data: recentRel }] = await Promise.all([
+      adminClient
+        .from('friendships')
+        .select('status')
+        .or(
+          `and(user_id.eq.${user.id},friend_id.eq.${receiverId}),and(user_id.eq.${receiverId},friend_id.eq.${user.id})`
+        )
+        .limit(1),
+      adminClient
+        .from('recent_players')
+        .select('peer_profile_id')
+        .eq('user_id', user.id)
+        .eq('peer_profile_id', receiverId)
+        .limit(1),
+    ]);
+    const isBlocked = Boolean(friendRel?.some((r) => r.status === 'blocked'));
+    const isAcceptedFriend = Boolean(friendRel?.some((r) => r.status === 'accepted'));
+    const isRecentPeer = Boolean(recentRel && recentRel.length > 0);
+    if (isBlocked || (!isAcceptedFriend && !isRecentPeer)) {
+      return new Response(
+        JSON.stringify({ error: 'يمكنك دعوة الأصدقاء أو من لعبت معهم مؤخراً فقط' }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
     // 2. Insert invite using userClient (enforces RLS + 30s rate limit trigger)
     const { data: invite, error: inviteErr } = await userClient
       .from('room_invites')
@@ -170,7 +200,6 @@ Deno.serve(async (req) => {
     }
 
     // 3. Fetch receiver's push subscriptions via service role
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
     const { data: subs } = await adminClient
       .from('push_subscriptions')
       .select('id, platform, web_subscription, fcm_token')

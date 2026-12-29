@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { unlockNarratorAudio } from '../../audio/narrator';
 import {
@@ -37,7 +37,7 @@ interface TvDisplayViewProps {
   tvState?: PublicTvState;
   snapshot?: RoomPublicSnapshot;
   qrDataUrl: string | null;
-  nowTs: number;
+  nowTs?: number;
   liveReactions?: LiveReactionEvent[];
   isStandaloneTv?: boolean;
   tvMuted?: boolean;
@@ -62,7 +62,6 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   tvState,
   snapshot,
   qrDataUrl,
-  nowTs,
   liveReactions = [],
   isStandaloneTv = false,
   tvMuted = false,
@@ -73,6 +72,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   const [activated, setActivated] = useState(!isStandaloneTv);
   const [ambienceOn, setAmbienceOn] = useState(() => isAmbienceEnabled());
   const [showCaseFile, setShowCaseFile] = useState(false);
+  const [tvNowTs, setTvNowTs] = useState(() => Date.now());
   const lastDefenseTickSecRef = useRef<number>(-1);
   const prevStageRef = useRef<PublicTvState['stage'] | null>(null);
 
@@ -82,17 +82,36 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     return () => {
       void releaseScreenWakeLock();
       stopNightAmbience();
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
     };
   }, [activated]);
 
-  const state: PublicTvState | null = tvState
-    ? tvState
-    : snapshot
-    ? buildPublicTvState({
-        snapshot,
-        joinUrl: `https://7e59.github.io/laylat-almafia/?room=${snapshot.roomCode}`,
-      })
-    : null;
+  const state: PublicTvState | null = useMemo(
+    () =>
+      tvState
+        ? tvState
+        : snapshot
+        ? buildPublicTvState({
+            snapshot,
+            joinUrl: `https://7e59.github.io/laylat-almafia/?room=${snapshot.roomCode}`,
+          })
+        : null,
+    [tvState, snapshot]
+  );
+
+  const defenseEndsAt = state?.defenseTimer?.endsAt ?? null;
+  const discussionEndsAt =
+    state?.stage === 'discussion' ? state.discussionEndsAt ?? null : null;
+
+  // Self-contained 1s timer ONLY when a discussion or defense timer is active
+  useEffect(() => {
+    if (!defenseEndsAt && !discussionEndsAt) return;
+    setTvNowTs(Date.now());
+    const id = window.setInterval(() => setTvNowTs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [defenseEndsAt, discussionEndsAt]);
 
   // Dynamic Web Audio Noir Ambience & Dawn Chime on TV
   useEffect(() => {
@@ -115,18 +134,25 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
 
   // Accelerating heartbeat/clock pulse during the last 10 seconds of Defense on TV
   useEffect(() => {
-    if (!activated || !ambienceOn || !state?.defenseTimer) {
+    if (!activated || !ambienceOn || !defenseEndsAt) {
       lastDefenseTickSecRef.current = -1;
       return;
     }
-    const remSec = Math.ceil((state.defenseTimer.endsAt - nowTs) / 1000);
+    const remSec = Math.ceil((defenseEndsAt - tvNowTs) / 1000);
     if (remSec > 0 && remSec <= 10 && remSec !== lastDefenseTickSecRef.current) {
       lastDefenseTickSecRef.current = remSec;
       playHeartbeatTick(remSec);
     }
-  }, [activated, ambienceOn, state?.defenseTimer, nowTs]);
+  }, [activated, ambienceOn, defenseEndsAt, tvNowTs]);
 
   if (!state) return null;
+
+  const handleExitTv = () => {
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    onCloseTvMode();
+  };
 
   const toggleAmbience = () => {
     const next = !ambienceOn;
@@ -163,10 +189,10 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     gameover: 'نهاية اللعبة',
   };
 
-  const activeTimerMs = state.defenseTimer
-    ? state.defenseTimer.endsAt - nowTs
-    : state.stage === 'discussion' && state.discussionEndsAt
-    ? state.discussionEndsAt - nowTs
+  const activeTimerMs = defenseEndsAt
+    ? defenseEndsAt - tvNowTs
+    : discussionEndsAt
+    ? discussionEndsAt - tvNowTs
     : null;
 
   const isNight = state.stage === 'night';
@@ -185,6 +211,9 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
       {/* 1-tap activation overlay for standalone TV (unlocks audio + fullscreen + wake lock) */}
       {!activated && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تفعيل شاشة العرض"
           style={{
             position: 'fixed',
             inset: 0,
@@ -241,7 +270,12 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
             <span>{stageLabel[state.stage]}</span>
           </span>
           {connectionLost && (
-            <span className="team-tag mafia" style={{ fontSize: 'clamp(0.85rem, 1.1vw, 1.15rem)' }}>
+            <span
+              role="status"
+              aria-live="polite"
+              className="team-tag mafia"
+              style={{ fontSize: 'clamp(0.85rem, 1.1vw, 1.15rem)' }}
+            >
               جاري إعادة الاتصال…
             </span>
           )}
@@ -257,6 +291,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
           <button
             type="button"
             className="btn btn-ghost"
+            aria-pressed={ambienceOn}
             style={{
               minHeight: 44,
               paddingInline: 14,
@@ -290,7 +325,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               paddingInline: 22,
               fontSize: 'clamp(1.05rem, 1.35vw, 1.4rem)',
             }}
-            onClick={onCloseTvMode}
+            onClick={handleExitTv}
           >
             <CloseIcon size={20} />
             <span>خروج</span>
@@ -395,7 +430,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
             {state.stage === 'lobby' && qrDataUrl && (
               <div className="surface-card brass-tint tv-qr-card">
                 <div className="tv-qr-frame">
-                  <img src={qrDataUrl} alt="رمز QR للغرفة" className="tv-qr-img" />
+                  <img src={qrDataUrl} alt="رمز QR للغرفة" width={320} height={320} className="tv-qr-img" />
                 </div>
                 <div className="tv-room-code tabular" dir="ltr">
                   {state.roomCode}
@@ -626,7 +661,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                       padding: 'clamp(14px, 1.8dvh, 22px)',
                       maxHeight: '28dvh',
                       overflowY: 'auto',
-                      textAlign: 'right',
+                      textAlign: 'start',
                     }}
                   >
                     <span className="section-label" style={{ color: 'var(--brass)' }}>

@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { playConfirm } from '../../audio/soundEngine';
 import {
   enablePushNotifications,
   getPushPermissionState,
   isAndroidFirebaseConfigured,
   isCapacitorNativeAndroid,
+  resolvePushPermissionState,
   type PushPermissionState,
 } from '../../services/pushService';
 import {
@@ -47,6 +48,16 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
   const [busy, setBusy] = useState(false);
   const androidInAppOnly =
     isCapacitorNativeAndroid() && !isAndroidFirebaseConfigured();
+
+  useEffect(() => {
+    let active = true;
+    void resolvePushPermissionState().then((resolved) => {
+      if (active) setPushState(resolved);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showStatus = (msg: string) => {
     setStatusMsg(msg);
@@ -168,7 +179,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
             <button
               type="button"
               className="btn btn-secondary"
-              style={{ minHeight: 34, paddingInline: 12, fontSize: 12.5 }}
+              style={{ minHeight: 40, paddingInline: 12, fontSize: 12.5 }}
               onClick={handleCopyFriendCode}
             >
               {copiedCode ? 'تم النسخ' : 'نسخ الكود'}
@@ -178,7 +189,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
                 className="row-center"
                 style={{
                   gap: 5,
-                  minHeight: 34,
+                  minHeight: 40,
                   paddingInline: 10,
                   borderRadius: 8,
                   fontSize: 12,
@@ -190,31 +201,12 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
                 <CheckIcon size={14} />
                 <span>الإشعارات داخل التطبيق مفعّلة</span>
               </span>
-            ) : pushState === 'granted' ? (
-              <span
-                className="row-center"
-                style={{
-                  gap: 5,
-                  minHeight: 34,
-                  paddingInline: 11,
-                  borderRadius: 8,
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  color: '#34d399',
-                  background: 'rgba(16, 185, 129, 0.10)',
-                  border: '1px solid rgba(16, 185, 129, 0.25)',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <CheckIcon size={14} />
-                <span>الإشعارات مفعّلة</span>
-              </span>
-            ) : (
+            ) : pushState === 'granted' ? null : (
               <button
                 type="button"
                 className="btn btn-secondary"
                 style={{
-                  minHeight: 34,
+                  minHeight: 40,
                   paddingInline: 12,
                   fontSize: 12.5,
                   borderColor: 'var(--brass-border)',
@@ -230,6 +222,8 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
         </div>
         {pushStatusMsg && (
           <div
+            role="status"
+            aria-live="polite"
             style={{
               fontSize: 12,
               lineHeight: 1.5,
@@ -278,27 +272,36 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
         {tab === 'friends' ? (
           <div className="stack-sm">
             {/* Add friend by code */}
-            <div className="player-input-row">
+            <form
+              className="player-input-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddByCode();
+              }}
+            >
               <input
                 type="text"
+                name="friendCode"
+                aria-label="كود الصديق"
+                autoComplete="off"
+                spellCheck={false}
                 dir="ltr"
                 className="text-input tabular"
-                style={{ height: 40, fontSize: 14, textTransform: 'uppercase' }}
+                style={{ height: 44, fontSize: 14, textTransform: 'uppercase' }}
                 maxLength={8}
                 placeholder="MAF-XXXX"
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
               />
               <button
-                type="button"
+                type="submit"
                 className="btn btn-secondary"
-                style={{ minHeight: 40, paddingInline: 14, fontSize: 13 }}
+                style={{ minHeight: 44, paddingInline: 14, fontSize: 13 }}
                 disabled={!codeInput.trim() || busy}
-                onClick={handleAddByCode}
               >
                 إضافة
               </button>
-            </div>
+            </form>
 
             {/* Incoming requests */}
             {incomingRequests.length > 0 && (
@@ -307,7 +310,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
                   طلبات صداقة واردة
                 </span>
                 {incomingRequests.map((req) => (
-                  <div key={req.friendshipId} className="player-row" style={{ minHeight: 44 }}>
+                  <div key={req.friendshipId} className="player-row" style={{ minHeight: 48 }}>
                     <div className="stack-xs" style={{ gap: 1 }}>
                       <span className="player-name" style={{ fontSize: 14 }}>
                         <bdi>{req.displayName}</bdi>
@@ -320,7 +323,7 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
                       <button
                         type="button"
                         className="btn btn-primary"
-                        style={{ minHeight: 32, paddingInline: 10, fontSize: 12 }}
+                        style={{ minHeight: 40, paddingInline: 12, fontSize: 12.5 }}
                         onClick={() => void handleRespond(req.friendshipId, true)}
                       >
                         <CheckIcon size={14} />
@@ -329,11 +332,11 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
                       <button
                         type="button"
                         className="icon-btn"
-                        style={{ width: 32, height: 32 }}
+                        style={{ width: 40, height: 40 }}
                         aria-label="رفض"
                         onClick={() => void handleRespond(req.friendshipId, false)}
                       >
-                        <CloseIcon size={14} />
+                        <CloseIcon size={15} />
                       </button>
                     </div>
                   </div>

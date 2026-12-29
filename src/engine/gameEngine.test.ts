@@ -1650,4 +1650,47 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(highlights.some((h) => h.title === 'أكثر من أُعدم ظلماً' && h.playerName === 'سارة')).toBe(true);
     expect(highlights.some((h) => h.title === 'أدق مخمّن' && h.playerName === 'سارة')).toBe(true);
   });
+
+  it('إشعارات أندرويد: يبقى زر التفعيل مخفياً عند إعادة التحميل بعد التفعيل عبر laylat_push_enabled', async () => {
+    const store = new Map<string, string>();
+    const prevWin = (globalThis as unknown as { window?: unknown }).window;
+    const prevLs = (globalThis as unknown as { localStorage?: unknown }).localStorage;
+    (globalThis as unknown as { window: unknown }).window = {
+      Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
+    };
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    try {
+      const {
+        getPushPermissionState,
+        writeStoredPushEnabled,
+        PUSH_ENABLED_STORAGE_KEY,
+      } = await import('../services/pushService');
+
+      expect(getPushPermissionState()).toBe('default');
+      writeStoredPushEnabled(true);
+      expect(store.get(PUSH_ENABLED_STORAGE_KEY)).toBe('1');
+      // On reload / remount, synchronous check immediately returns 'granted' (zero flicker)
+      expect(getPushPermissionState()).toBe('granted');
+    } finally {
+      (globalThis as unknown as { window?: unknown }).window = prevWin;
+      (globalThis as unknown as { localStorage?: unknown }).localStorage = prevLs;
+    }
+  });
+
+  it('تهدئة ردود الفعل (Live Reactions): تحسب الثواني المتبقية بشكل مستقل تماماً عن discussionEndsAt', async () => {
+    const { getRemainingSeconds, formatMmSs } = await import(
+      '../ui/components/CountdownTimer'
+    );
+    const now = 1_700_000_000_000;
+    const cooldownEndsAt = now + 3000;
+    expect(getRemainingSeconds(cooldownEndsAt, now)).toBe(3);
+    expect(getRemainingSeconds(cooldownEndsAt, now + 1500)).toBe(2);
+    expect(getRemainingSeconds(cooldownEndsAt, now + 3100)).toBe(0);
+    expect(formatMmSs(125)).toBe('02:05');
+    expect(formatMmSs(0)).toBe('00:00');
+  });
 });

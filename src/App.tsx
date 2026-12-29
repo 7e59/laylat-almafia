@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import {
   assignPlayers,
@@ -50,7 +51,9 @@ import { NightPhaseScreen } from './ui/screens/NightPhaseScreen';
 import { NightResultScreen } from './ui/screens/NightResultScreen';
 import { PlayersScreen } from './ui/screens/PlayersScreen';
 import { RoleRevealScreen } from './ui/screens/RoleRevealScreen';
-import { RoomScreen } from './ui/screens/RoomScreen';
+const RoomScreen = lazy(() =>
+  import('./ui/screens/RoomScreen').then((m) => ({ default: m.RoomScreen }))
+);
 import { SeatingScreen } from './ui/screens/SeatingScreen';
 import { SetupScreen } from './ui/screens/SetupScreen';
 import { VotingScreen } from './ui/screens/VotingScreen';
@@ -199,35 +202,36 @@ export const App: React.FC = () => {
     }
   }, [game.phase, roomMode.open]);
 
-  // Handle Android hardware Back button via @capacitor/app
+  const navStateRef = useRef({ phase: game.phase, roomOpen: roomMode.open });
+  navStateRef.current = { phase: game.phase, roomOpen: roomMode.open };
+
+  // Handle Android hardware Back button & native app lifecycle (registered ONCE on mount)
   useEffect(() => {
-    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    if (!Capacitor.isNativePlatform()) return;
+    let cancelled = false;
+    let backHandle: { remove: () => Promise<void> } | null = null;
+    let stateHandle: { remove: () => Promise<void> } | null = null;
     let hintTimer: number | null = null;
 
     const handleBack = () => {
-      // 1. Close topmost open ModalPortal first
-      if (closeTopmostModal()) {
-        return;
-      }
-      // 2. If inside Room Mode, delegate to RoomScreen (opens leave confirm or navigates back)
-      if (roomMode.open) {
+      if (closeTopmostModal()) return;
+      const { phase, roomOpen } = navStateRef.current;
+      if (roomOpen) {
         window.dispatchEvent(new CustomEvent('room-back-pressed'));
         return;
       }
-      // 3. Sub-screens & active local match
-      if (game.phase === 'setup') {
+      if (phase === 'setup') {
         setGame((prev) => ({ ...prev, phase: 'home' }));
-      } else if (game.phase === 'players') {
+      } else if (phase === 'players') {
         setGame((prev) => ({ ...prev, phase: 'setup' }));
-      } else if (game.phase === 'game_over') {
+      } else if (phase === 'game_over') {
         setGame((prev) => ({
           ...createInitialGameState(prev.settings),
           phase: 'home',
         }));
-      } else if (game.phase !== 'home') {
+      } else if (phase !== 'home') {
         setConfirmExitOpen(true);
       } else {
-        // 4. Home screen: double-tap within 2s to exit
         const now = Date.now();
         if (now - lastHomeBackTsRef.current < 2000) {
           void CapApp.exitApp();
@@ -241,14 +245,32 @@ export const App: React.FC = () => {
     };
 
     void CapApp.addListener('backButton', handleBack).then((h) => {
-      listenerHandle = h;
+      if (cancelled) void h.remove();
+      else backHandle = h;
+    });
+
+    void CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (cancelled) return;
+      const { phase, roomOpen } = navStateRef.current;
+      if (!isActive) {
+        stopNarrator();
+        stopNightAmbience();
+        void releaseScreenWakeLock();
+      } else if (!roomOpen && (phase === 'night' || phase === 'discussion')) {
+        void requestScreenWakeLock();
+      }
+    }).then((h) => {
+      if (cancelled) void h.remove();
+      else stateHandle = h;
     });
 
     return () => {
+      cancelled = true;
       if (hintTimer !== null) window.clearTimeout(hintTimer);
-      void listenerHandle?.remove();
+      void backHandle?.remove();
+      void stateHandle?.remove();
     };
-  }, [game.phase, roomMode.open]);
+  }, []);
 
   const handleSettingsChange = (next: GameSettings) => {
     saveSettings(next);
@@ -591,13 +613,24 @@ export const App: React.FC = () => {
     return (
       <div className="app-shell">
         <SwUpdateBanner suppress={true} />
-        <RoomScreen
-          initialRoomCode={roomMode.initialCode}
-          autoJoin={roomMode.autoJoin}
-          autoReconnect={roomMode.autoReconnect}
-          initialTvMode={roomMode.initialTvMode}
-          onExit={() => setRoomMode({ open: false, initialCode: '' })}
-        />
+        <Suspense
+          fallback={
+            <main
+              className="screen"
+              style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}
+            >
+              <span className="text-secondary">جاري تجهيز الغرفة الجماعية…</span>
+            </main>
+          }
+        >
+          <RoomScreen
+            initialRoomCode={roomMode.initialCode}
+            autoJoin={roomMode.autoJoin}
+            autoReconnect={roomMode.autoReconnect}
+            initialTvMode={roomMode.initialTvMode}
+            onExit={() => setRoomMode({ open: false, initialCode: '' })}
+          />
+        </Suspense>
       </div>
     );
   }

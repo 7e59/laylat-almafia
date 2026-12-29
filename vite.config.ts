@@ -25,5 +25,21 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          supabase: ['@supabase/supabase-js'],
+          qrcode: ['qrcode'],
+          capacitor: [
+            '@capacitor/core',
+            '@capacitor/app',
+            '@capacitor/browser',
+            '@capacitor/haptics',
+            '@capacitor/push-notifications',
+          ],
+        },
+      },
+    },
   },
 });

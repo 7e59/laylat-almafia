@@ -151,6 +151,15 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
     }
   }, [open, activeMessages.length, activeChannel]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
   if (playMode !== 'remote' && !canSeeGhostTab) return null;
   if (availableChannels.length === 0) return null;
@@ -207,8 +216,11 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
         };
 
   return (
-    <div style={containerStyle} onClick={onClose}>
+    <div style={{ ...containerStyle, overscrollBehavior: 'contain' }} onClick={onClose}>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="room-chat-drawer-title"
         className="surface-card stack-sm"
         style={{
           width: '100%',
@@ -223,12 +235,13 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
           flexDirection: 'column',
           gap: 10,
           background: 'var(--bg-surface)',
+          overscrollBehavior: 'contain',
         }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="row-between" style={{ gap: 8 }}>
-          <span className="heading-md" style={{ fontSize: 16 }}>
+          <span id="room-chat-drawer-title" className="heading-md" style={{ fontSize: 16 }}>
             {channelLabel(activeChannel)}
           </span>
           <button
@@ -243,11 +256,13 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
 
         {/* Channel Tabs */}
         {availableChannels.length > 1 && (
-          <div className="segment-row">
+          <div className="segment-row" role="tablist" aria-label="قنوات الشات">
             {availableChannels.map((ch) => (
               <button
                 key={ch}
                 type="button"
+                role="tab"
+                aria-selected={activeChannel === ch}
                 className={`segment-btn ${activeChannel === ch ? 'active' : ''}`}
                 style={{ fontSize: 12.5 }}
                 onClick={() => setActiveChannel(ch)}
@@ -260,11 +275,14 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
 
         {/* Messages list */}
         <div
+          role="log"
+          aria-live="polite"
           className="stack-xs"
           style={{
             flex: 1,
             minHeight: 110,
             overflowY: 'auto',
+            overscrollBehavior: 'contain',
             padding: '8px 4px',
             borderTop: '1px solid var(--border-subtle)',
             borderBottom: '1px solid var(--border-subtle)',
@@ -304,7 +322,7 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
                       fontWeight: 600,
                       color:
                         activeChannel === 'mafia'
-                          ? 'var(--crimson-soft)'
+                          ? '#f08a8a'
                           : 'var(--brass)',
                       marginBottom: 2,
                     }}
@@ -331,9 +349,9 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
                   type="button"
                   className="btn btn-secondary"
                   style={{
-                    minHeight: 30,
-                    paddingInline: 10,
-                    fontSize: 12,
+                    minHeight: 38,
+                    paddingInline: 12,
+                    fontSize: 12.5,
                     borderRadius: 999,
                   }}
                   onClick={() => onSend(activeChannel, qr)}
@@ -346,6 +364,9 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
               <input
                 ref={inputRef}
                 type="text"
+                name="chatMessage"
+                aria-label="رسالة الشات"
+                autoComplete="off"
                 className="text-input"
                 value={draft}
                 maxLength={140}
@@ -358,8 +379,8 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
                 onChange={(e) => setDraft(e.target.value)}
                 style={{
                   flex: 1,
-                  height: 40,
-                  minHeight: 40,
+                  height: 44,
+                  minHeight: 44,
                   fontSize: 13.5,
                   background: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',

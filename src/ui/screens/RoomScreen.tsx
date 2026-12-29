@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
+import {
+  CountdownBadge,
+  DefenseCountdownCard,
+  DiscussionCountdownBox,
+  LiveReactionsBar,
+} from '../components/CountdownTimer';
 import {
   getNarratorCaption,
   playNarratorClip,
@@ -14,7 +19,6 @@ import {
   playCountdownTick,
   playGavelReveal,
   playMorning,
-  playReactionPop,
   playVictory,
   setSoundMuted,
   startNightAmbience,
@@ -80,7 +84,6 @@ import type {
   GhostRoleEntry,
   HostToClientMsg,
   LiveReactionEvent,
-  LiveReactionId,
   MafiaDraftMap,
   NightRoleStepId,
   PrivateRolePayload,
@@ -143,7 +146,6 @@ import {
   BallotIcon,
   CheckIcon,
   ChevronDownIcon,
-  ClockIcon,
   CloseIcon,
   CoffeeIcon,
   EyeIcon,
@@ -407,7 +409,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [linkCopied, setLinkCopied] = useState(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [shareRecapStatus, setShareRecapStatus] = useState<string | null>(null);
-  const [nowTs, setNowTs] = useState(() => Date.now());
+  const lastQrUrlRef = useRef<string | null>(null);
+  const lastStandaloneQrUrlRef = useRef<string | null>(null);
 
   // Ghost Mode, Last Will, TV Mode & Timeline UI states
   const [ghostRoles, setGhostRoles] = useState<GhostRoleEntry[] | null>(null);
@@ -474,7 +477,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   // v3.0.0 Cinema Upgrades: Avatars, Live Reactions, Mayor Reveal Banner & Session Leaderboard
   const [myAvatarId, setMyAvatarId] = useState<string>(() => getDefaultAvatarId(0));
   const [liveReactions, setLiveReactions] = useState<LiveReactionEvent[]>([]);
-  const [reactionCooldownUntil, setReactionCooldownUntil] = useState(0);
   const [mayorBanner, setMayorBanner] = useState<string | null>(null);
   const sessionLeaderboardRef = useRef<SessionLeaderboardState>(createEmptySessionLeaderboard());
   const recordedGameOverKeyRef = useRef<string | null>(null);
@@ -716,6 +718,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   }, [entryMode, Boolean(snapshot)]);
 
   // Handle Android hardware Back button inside Room Mode
+  const hasSnapshot = Boolean(snapshot);
   useEffect(() => {
     const onRoomBack = () => {
       if (privacyShieldOpen) {
@@ -726,7 +729,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         setTvModeOpen(false);
         return;
       }
-      if (!snapshot) {
+      if (!hasSnapshot) {
         if (entryMode !== 'choose') {
           setEntryMode('choose');
         } else {
@@ -738,7 +741,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     };
     window.addEventListener('room-back-pressed', onRoomBack);
     return () => window.removeEventListener('room-back-pressed', onRoomBack);
-  }, [privacyShieldOpen, tvModeOpen, snapshot, entryMode, onExit]);
+  }, [privacyShieldOpen, tvModeOpen, hasSnapshot, entryMode, onExit]);
 
   useEffect(() => {
     return () => {
@@ -768,29 +771,23 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
   }, [snapshot?.stage, Boolean(snapshot), tvModeOpen, entryMode]);
 
-  // Live tick for synchronized discussion countdown, defense timer & remote night step countdown
+  // Audio countdown ticks ONLY (no setState / zero parent re-renders every second)
+  const defenseEndsAt = snapshot?.defenseTimer?.endsAt ?? null;
+  const discussionEndsAt =
+    snapshot?.stage === 'discussion' ? snapshot.discussionEndsAt ?? null : null;
   useEffect(() => {
-    const hasDiscussionTimer =
-      (snapshot?.stage === 'discussion' && Boolean(snapshot.discussionEndsAt)) ||
-      (standaloneTvState?.stage === 'discussion' && Boolean(standaloneTvState.discussionEndsAt));
-    const hasDefenseTimer =
-      Boolean(snapshot?.defenseTimer) || Boolean(standaloneTvState?.defenseTimer);
-    const hasNightStepTimer =
-      snapshot?.stage === 'night' && Boolean(snapshot.nightStepEndsAt);
-    if (!hasDiscussionTimer && !hasDefenseTimer && !hasNightStepTimer) return;
-    setNowTs(Date.now());
+    if (!defenseEndsAt && !discussionEndsAt) return;
     const id = window.setInterval(() => {
       const now = Date.now();
-      setNowTs(now);
-      if (snapshot?.defenseTimer) {
-        const dRem = Math.ceil((snapshot.defenseTimer.endsAt - now) / 1000);
+      if (defenseEndsAt) {
+        const dRem = Math.ceil((defenseEndsAt - now) / 1000);
         if (dRem <= 5 && dRem > 0) {
           playCountdownTick();
         } else if (dRem === 0) {
           playAlert();
         }
-      } else if (snapshot?.stage === 'discussion' && snapshot.discussionEndsAt) {
-        const rem = Math.ceil((snapshot.discussionEndsAt - now) / 1000);
+      } else if (discussionEndsAt) {
+        const rem = Math.ceil((discussionEndsAt - now) / 1000);
         if (rem <= 10 && rem > 0) {
           playCountdownTick();
         } else if (rem === 0) {
@@ -799,15 +796,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [
-    snapshot?.stage,
-    snapshot?.discussionEndsAt,
-    snapshot?.defenseTimer,
-    snapshot?.nightStepEndsAt,
-    standaloneTvState?.stage,
-    standaloneTvState?.discussionEndsAt,
-    standaloneTvState?.defenseTimer,
-  ]);
+  }, [defenseEndsAt, discussionEndsAt]);
 
   // Auto-close chat drawer on critical full-screen reports (Dawn Report & Game Over)
   useEffect(() => {
@@ -1980,13 +1969,19 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         }
 
         const joinUrl = `${PUBLIC_WEB_URL}?room=${code}`;
-        QRCode.toDataURL(joinUrl, {
-          width: 196,
-          margin: 1,
-          color: { dark: '#0d0c0e', light: '#ffffff' },
-        })
-          .then(setQrDataUrl)
-          .catch(() => {});
+        if (lastQrUrlRef.current !== joinUrl) {
+          lastQrUrlRef.current = joinUrl;
+          void import('qrcode')
+            .then((m) =>
+              m.default.toDataURL(joinUrl, {
+                width: 196,
+                margin: 1,
+                color: { dark: '#0d0c0e', light: '#ffffff' },
+              })
+            )
+            .then(setQrDataUrl)
+            .catch(() => {});
+        }
       },
       onClientMessage: (peerId, msg) => {
         const hs = hostStateRef.current;
@@ -2485,13 +2480,19 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             } catch {
               // ignore
             }
-            QRCode.toDataURL(msg.state.joinUrl, {
-              width: 420,
-              margin: 1,
-              color: { dark: '#0d0c0e', light: '#ffffff' },
-            })
-              .then(setStandaloneTvQr)
-              .catch(() => {});
+            if (lastStandaloneQrUrlRef.current !== msg.state.joinUrl) {
+              lastStandaloneQrUrlRef.current = msg.state.joinUrl;
+              void import('qrcode')
+                .then((m) =>
+                  m.default.toDataURL(msg.state.joinUrl, {
+                    width: 420,
+                    margin: 1,
+                    color: { dark: '#0d0c0e', light: '#ffffff' },
+                  })
+                )
+                .then(setStandaloneTvQr)
+                .catch(() => {});
+            }
           } else if (msg.type === 'PUBLIC_TV_STATE') {
             setStandaloneTvState(msg.state);
             if (msg.state.stage === 'gameover') {
@@ -2975,7 +2976,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       <TvDisplayView
         tvState={standaloneTvState}
         qrDataUrl={standaloneTvQr}
-        nowTs={nowTs}
         liveReactions={liveReactions}
         isStandaloneTv
         tvMuted={standaloneTvMuted}
@@ -3347,7 +3347,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       <TvDisplayView
         snapshot={snapshot}
         qrDataUrl={qrDataUrl}
-        nowTs={nowTs}
         liveReactions={liveReactions}
         onCloseTvMode={() => setTvModeOpen(false)}
       />
@@ -3398,72 +3397,64 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     </button>
   ) : null;
 
-  const lastWillModalNode = lastWillOpen ? (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      style={{
-        alignItems: 'flex-start',
-        paddingTop: 'calc(28px + var(--safe-top))',
-        overflowY: 'auto',
-      }}
-      onClick={() => setLastWillOpen(false)}
+  const lastWillModalNode = (
+    <ModalPortal
+      open={lastWillOpen}
+      onClose={() => setLastWillOpen(false)}
+      labelledBy="last-will-title"
     >
-      <div
-        className="modal-sheet"
-        style={{ maxHeight: '85dvh', overflowY: 'auto', paddingTop: 22 }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="heading-lg">وصيتي الأخيرة</h2>
-        <p className="text-secondary" style={{ margin: 0, fontSize: 14 }}>
-          تُكشف تلقائياً للجميع إذا أُقصيت ليلاً أو بالتصويت. يمكنك تعديلها في أي وقت (ويمكن للمافيا كتابة وصية للخداع).
-        </p>
-        <textarea
-          className="text-input"
-          rows={3}
-          maxLength={140}
-          style={{
-            height: 'auto',
-            minHeight: 96,
-            padding: '14px 12px',
-            lineHeight: 1.65,
-            resize: 'none',
+      <h2 id="last-will-title" className="heading-lg">
+        وصيتي الأخيرة
+      </h2>
+      <p className="text-secondary" style={{ margin: 0, fontSize: 14 }}>
+        تُكشف تلقائياً للجميع إذا أُقصيت ليلاً أو بالتصويت. يمكنك تعديلها في أي وقت (ويمكن للمافيا كتابة وصية للخداع).
+      </p>
+      <textarea
+        aria-label="وصيتي الأخيرة"
+        name="lastWill"
+        className="text-input"
+        rows={3}
+        maxLength={140}
+        style={{
+          height: 'auto',
+          minHeight: 96,
+          padding: '14px 12px',
+          lineHeight: 1.65,
+          resize: 'none',
+        }}
+        value={myLastWillDraft}
+        placeholder="اكتب وصيتك هنا (حتى 140 حرفاً)…"
+        onFocus={(e) => {
+          const el = e.currentTarget;
+          window.setTimeout(() => {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 120);
+        }}
+        onChange={(e) => setMyLastWillDraft(e.target.value)}
+      />
+      <div className="stack-xs">
+        <button
+          type="button"
+          className="btn btn-primary btn-full"
+          onClick={() => {
+            sendAction({ type: 'set_last_will', text: myLastWillDraft });
+            setLastWillOpen(false);
+            setLastWillSavedToast(true);
+            window.setTimeout(() => setLastWillSavedToast(false), 2000);
           }}
-          value={myLastWillDraft}
-          placeholder="اكتب وصيتك هنا (حتى 140 حرفاً)…"
-          onFocus={(e) => {
-            const el = e.currentTarget;
-            window.setTimeout(() => {
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }, 120);
-          }}
-          onChange={(e) => setMyLastWillDraft(e.target.value)}
-        />
-        <div className="stack-xs">
-          <button
-            type="button"
-            className="btn btn-primary btn-full"
-            onClick={() => {
-              sendAction({ type: 'set_last_will', text: myLastWillDraft });
-              setLastWillOpen(false);
-              setLastWillSavedToast(true);
-              window.setTimeout(() => setLastWillSavedToast(false), 2000);
-            }}
-          >
-            حفظ الوصية
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-full"
-            onClick={() => setLastWillOpen(false)}
-          >
-            إغلاق
-          </button>
-        </div>
+        >
+          حفظ الوصية
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-full"
+          onClick={() => setLastWillOpen(false)}
+        >
+          إغلاق
+        </button>
       </div>
-    </div>
-  ) : null;
+    </ModalPortal>
+  );
 
   const lastWillTriggerButton =
     myPublic?.alive && snapshot.stage !== 'lobby' && snapshot.stage !== 'game_over' ? (
@@ -3635,12 +3626,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           style={{
             position: 'absolute',
             top: -4,
-            left: -4,
+            insetInlineEnd: -4,
             minWidth: 18,
             height: 18,
             paddingInline: 4,
             borderRadius: 999,
-            background: 'var(--crimson)',
+            background: 'var(--accent)',
             color: '#fff',
             fontSize: 10,
             fontWeight: 700,
@@ -3697,46 +3688,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
   const liveReactionsBarNode =
     snapshot.stage === 'discussion' && myPublic ? (
-      <div className="surface-card stack-xs" style={{ padding: '10px 12px' }}>
-        <div className="row-between">
-          <span className="text-muted" style={{ fontSize: 12 }}>
-            رد فعل سريع لشاشة التلفزيون (مجهول الهوية)
-          </span>
-          {reactionCooldownUntil > nowTs && (
-            <span className="text-muted tabular" style={{ fontSize: 11.5 }}>
-              {Math.ceil((reactionCooldownUntil - nowTs) / 1000)}ث
-            </span>
-          )}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
-          {(['suspect', 'acting', 'strong_defense', 'liar'] as LiveReactionId[]).map((rxId) => {
-            const cooling = reactionCooldownUntil > nowTs;
-            return (
-              <button
-                key={rxId}
-                type="button"
-                className="btn btn-secondary"
-                disabled={cooling}
-                style={{
-                  minHeight: 36,
-                  paddingInline: 6,
-                  fontSize: 12,
-                  borderColor: 'var(--brass-border)',
-                  opacity: cooling ? 0.55 : 1,
-                }}
-                onClick={() => {
-                  if (Date.now() < reactionCooldownUntil) return;
-                  playReactionPop();
-                  setReactionCooldownUntil(Date.now() + 3000);
-                  sendAction({ type: 'send_reaction', reactionId: rxId });
-                }}
-              >
-                {LIVE_REACTION_LABELS[rxId]}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <LiveReactionsBar
+        onSend={(rxId) => sendAction({ type: 'send_reaction', reactionId: rxId })}
+      />
     ) : null;
 
   const mayorRevealButtonNode =
@@ -4650,9 +4604,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     className="noir-avatar-chip"
                     title={av.label}
                     aria-label={av.label}
+                    aria-pressed={selected}
                     style={{
-                      width: 40,
-                      height: 40,
+                      width: 44,
+                      height: 44,
                       borderColor: selected ? 'var(--brass)' : 'var(--border-subtle)',
                       backgroundColor: selected ? 'var(--brass-soft)' : 'var(--bg-elevated)',
                     }}
@@ -4734,7 +4689,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                       <button
                         type="button"
                         className="icon-btn"
-                        style={{ width: 32, height: 32 }}
+                        style={{ width: 40, height: 40 }}
                         aria-label={`إدارة ${p.name}`}
                         onClick={() => {
                           setConfirmKickPlayerId(p.id);
@@ -4893,7 +4848,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             <div className="row-center" style={{ justifyContent: 'center', gap: 8, marginBottom: 4 }}>
               <span className="text-muted">الراوي الصوتي</span>
               {snapshot.playMode === 'remote' && snapshot.nightStepEndsAt && (
-                <span
+                <CountdownBadge
+                  endsAt={snapshot.nightStepEndsAt}
+                  suffix="ث"
                   className="tabular"
                   style={{
                     fontSize: 12,
@@ -4904,9 +4861,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     background: 'var(--bg-elevated)',
                     border: '1px solid var(--border-subtle)',
                   }}
-                >
-                  {Math.max(0, Math.ceil((snapshot.nightStepEndsAt - nowTs) / 1000))}ث
-                </span>
+                />
               )}
             </div>
             <div style={{ fontWeight: 600, fontSize: 16 }}>
@@ -5298,20 +5253,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
   /* 6. Discussion */
   if (snapshot.stage === 'discussion') {
-    const remainingSec = snapshot.discussionEndsAt
-      ? Math.max(0, Math.ceil((snapshot.discussionEndsAt - nowTs) / 1000))
-      : null;
-    const formattedTimer =
-      remainingSec !== null
-        ? `${String(Math.floor(remainingSec / 60)).padStart(2, '0')}:${String(
-            remainingSec % 60
-          ).padStart(2, '0')}`
-        : null;
-
-    const defenseRemainingSec = snapshot.defenseTimer
-      ? Math.max(0, Math.ceil((snapshot.defenseTimer.endsAt - nowTs) / 1000))
-      : null;
-
     return (
       <>
         <TopBar
@@ -5347,67 +5288,20 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               </div>
             </div>
           )}
-          {snapshot.defenseTimer && defenseRemainingSec !== null && (
-            <div className="surface-card accent-tint row-between" style={{ padding: '12px 14px' }}>
-              <div className="stack-xs" style={{ gap: 2 }}>
-                <span style={{ fontWeight: 600, fontSize: 14, color: '#f08a8a' }}>
-                  وقت دفاع: <bdi>{snapshot.defenseTimer.playerName}</bdi>
-                </span>
-                <span className="text-muted">
-                  {defenseRemainingSec > 0
-                    ? 'يتحدث المتهم وحده للدفاع عن نفسه'
-                    : 'انتهى وقت الدفاع'}
-                </span>
-              </div>
-              <div className="row-center" style={{ gap: 8 }}>
-                <span className="heading-lg tabular">
-                  {defenseRemainingSec} ث
-                </span>
-                {isHost && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ minHeight: 34, paddingInline: 10, fontSize: 12 }}
-                    onClick={handleHostStopDefense}
-                  >
-                    إنهاء
-                  </button>
-                )}
-              </div>
-            </div>
+          {snapshot.defenseTimer && (
+            <DefenseCountdownCard
+              playerName={snapshot.defenseTimer.playerName}
+              endsAt={snapshot.defenseTimer.endsAt}
+              isHost={isHost}
+              onStop={handleHostStopDefense}
+            />
           )}
-          {formattedTimer && (
-            <div
-              className="timer-box"
-              style={
-                (remainingSec ?? 99) > 0 && (remainingSec ?? 99) <= 10
-                  ? {
-                      borderColor: 'var(--accent-border)',
-                      backgroundColor: 'var(--accent-soft)',
-                    }
-                  : undefined
-              }
-            >
-              <div className="row-center">
-                <ClockIcon size={18} />
-                <span
-                  className={`timer-value ${(remainingSec ?? 99) <= 10 ? 'low' : ''}`}
-                  dir="ltr"
-                >
-                  {formattedTimer}
-                </span>
-              </div>
-              {isHost && (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  style={{ minHeight: 36, paddingInline: 12, fontSize: 13 }}
-                  onClick={handleHostExtendDiscussion}
-                >
-                  +30 ث
-                </button>
-              )}
-            </div>
+          {snapshot.discussionEndsAt && (
+            <DiscussionCountdownBox
+              endsAt={snapshot.discussionEndsAt}
+              isHost={isHost}
+              onExtend={handleHostExtendDiscussion}
+            />
           )}
           {mayorBanner && (
             <div className="surface-card brass-tint" style={{ padding: '10px 14px', textAlign: 'center', fontWeight: 600, color: 'var(--brass)' }}>

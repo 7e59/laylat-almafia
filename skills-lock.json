@@ -1,0 +1,77 @@
+{
+  "skills": {
+    "capacitor-android-dex-optimization": {
+      "commit": "fff19c1a26446bf7afd88ae238b2608d37d7e987",
+      "computedHash": "1cf85e9b0f49bbc6d59d7059566b652ab00288350f15d54d0d0762c43ec1c61a",
+      "installMode": "copy",
+      "skillPath": "skills/capacitor-android-dex-optimization/SKILL.md",
+      "source": "capawesome-team/skills",
+      "sourceType": "github"
+    },
+    "capacitor-push-notifications": {
+      "commit": "fff19c1a26446bf7afd88ae238b2608d37d7e987",
+      "computedHash": "08ea19e6fe31e4bdf3d3ee8bdb9223be391a4b785a8cff4d08fc2f905298a4cb",
+      "installMode": "copy",
+      "skillPath": "skills/capacitor-push-notifications/SKILL.md",
+      "source": "capawesome-team/skills",
+      "sourceType": "github"
+    },
+    "capacitor-react": {
+      "commit": "fff19c1a26446bf7afd88ae238b2608d37d7e987",
+      "computedHash": "61f8330e85e2906cef917668b7920d79aa1a73d61f4cc2bc15dd24ac208e7e96",
+      "installMode": "copy",
+      "skillPath": "skills/capacitor-react/SKILL.md",
+      "source": "capawesome-team/skills",
+      "sourceType": "github"
+    },
+    "firebase-basics": {
+      "commit": "0cda37b501bfe644b95e821bbf872de4f6efe820",
+      "computedHash": "07600b6684ce11f609ce62eb9fef9b2ef031fdeee991674569429cf6bae117f6",
+      "installMode": "copy",
+      "skillPath": "skills/firebase-basics/SKILL.md",
+      "source": "firebase/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-design": {
+      "commit": "719bc4d770751e89b8937629f83a2f87bcdef070",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
+      "installMode": "copy",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
+    },
+    "supabase": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
+      "installMode": "copy",
+      "skillPath": "skills/supabase/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    },
+    "supabase-postgres-best-practices": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
+      "installMode": "copy",
+      "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    },
+    "vercel-react-best-practices": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
+      "installMode": "copy",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    },
+    "web-design-guidelines": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5994e4cfd86144903d2ba750f862b9e36af15e3297aac983679e347b99f6cb71",
+      "installMode": "copy",
+      "skillPath": "skills/web-design-guidelines/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

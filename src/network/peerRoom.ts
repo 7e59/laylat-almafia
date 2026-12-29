@@ -217,6 +217,7 @@ export function joinRoomAsTv(
     urls: MQTT_BROKERS,
     clientId: randomClientId(`mafia_tv_${cleanCode}`),
     onConnect: () => {
+      clearAllTimers();
       client.subscribe(broadcastTopic);
       client.subscribe(myDirectTopic);
       callbacks.onConnectionStateChange?.(true);
@@ -240,6 +241,7 @@ export function joinRoomAsTv(
       }
     },
     onDisconnect: () => {
+      if (!joined) clearAllTimers();
       callbacks.onConnectionStateChange?.(false);
     },
     onResume: () => {
@@ -404,10 +406,12 @@ export function joinHostRoom(
     urls: MQTT_BROKERS,
     clientId: randomClientId(`mafia_c_${cleanCode}`),
     onConnect: () => {
+      clearAllTimers();
       client.subscribe(broadcastTopic);
       client.subscribe(myDirectTopic);
       callbacks.onConnectionStateChange?.(true);
 
+      clearAllTimers();
       if (joined) {
         // Re-sync after a transient disconnect so we get latest state & private/ghost data
         timers.push(window.setTimeout(sendJoinPacket, 250));
@@ -428,6 +432,7 @@ export function joinHostRoom(
       }
     },
     onDisconnect: () => {
+      if (!joined) clearAllTimers();
       callbacks.onConnectionStateChange?.(false);
     },
     onResume: () => {

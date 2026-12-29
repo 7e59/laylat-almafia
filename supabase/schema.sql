@@ -11,6 +11,7 @@ create extension if not exists pgcrypto;
 create or replace function public.generate_friend_code()
 returns text
 language plpgsql
+set search_path = public
 as $$
 declare
   chars constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -146,6 +147,7 @@ create index if not exists idx_room_invites_rate_limit
 create or replace function public.enforce_room_invite_rate_limit()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   if exists (
@@ -176,123 +178,167 @@ alter table public.recent_players enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.room_invites enable row level security;
 
--- profiles: authenticated users can look up friend_code / display_name of friends & peers,
--- and can only insert/update their own profile.
+-- Safe RPC for exact friend_code lookup (prevents full table enumeration of profiles)
+create or replace function public.lookup_profile_by_friend_code(p_code text)
+returns table (
+  id uuid,
+  display_name text,
+  friend_code text
+)
+language sql
+security definer
+set search_path = public
+as $$
+  select p.id, p.display_name, p.friend_code
+  from public.profiles p
+  where upper(p.friend_code) = upper(trim(p_code))
+  limit 1;
+$$;
+
+revoke all on function public.lookup_profile_by_friend_code(text) from public;
+grant execute on function public.lookup_profile_by_friend_code(text) to authenticated;
+
+-- profiles: only own profile, friends/requests, or recent_players
 drop policy if exists "profiles_select_authenticated" on public.profiles;
 create policy "profiles_select_authenticated"
   on public.profiles for select
   to authenticated
-  using (true);
+  using (
+    (select auth.uid()) = id
+    or exists (
+      select 1 from public.friendships f
+      where (f.user_id = (select auth.uid()) and f.friend_id = profiles.id)
+         or (f.friend_id = (select auth.uid()) and f.user_id = profiles.id)
+    )
+    or exists (
+      select 1 from public.recent_players rp
+      where rp.user_id = (select auth.uid())
+        and rp.peer_profile_id = profiles.id
+    )
+  );
 
 drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own"
   on public.profiles for insert
   to authenticated
-  with check (auth.uid() = id);
+  with check ((select auth.uid()) = id);
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own"
   on public.profiles for update
   to authenticated
-  using (auth.uid() = id)
-  with check (auth.uid() = id);
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
 
 -- friendships: users can only see/manage friendships where they are user_id or friend_id
 drop policy if exists "friendships_select_own" on public.friendships;
 create policy "friendships_select_own"
   on public.friendships for select
   to authenticated
-  using (auth.uid() = user_id or auth.uid() = friend_id);
+  using ((select auth.uid()) = user_id or (select auth.uid()) = friend_id);
 
 drop policy if exists "friendships_insert_own" on public.friendships;
 create policy "friendships_insert_own"
   on public.friendships for insert
   to authenticated
-  with check (auth.uid() = user_id);
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "friendships_update_participant" on public.friendships;
 create policy "friendships_update_participant"
   on public.friendships for update
   to authenticated
-  using (auth.uid() = user_id or auth.uid() = friend_id)
-  with check (auth.uid() = user_id or auth.uid() = friend_id);
+  using ((select auth.uid()) = user_id or (select auth.uid()) = friend_id)
+  with check ((select auth.uid()) = user_id or (select auth.uid()) = friend_id);
 
 drop policy if exists "friendships_delete_participant" on public.friendships;
 create policy "friendships_delete_participant"
   on public.friendships for delete
   to authenticated
-  using (auth.uid() = user_id or auth.uid() = friend_id);
+  using ((select auth.uid()) = user_id or (select auth.uid()) = friend_id);
 
 -- recent_players: strictly scoped to auth.uid() = user_id
 drop policy if exists "recent_players_select_own" on public.recent_players;
 create policy "recent_players_select_own"
   on public.recent_players for select
   to authenticated
-  using (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "recent_players_insert_own" on public.recent_players;
 create policy "recent_players_insert_own"
   on public.recent_players for insert
   to authenticated
-  with check (auth.uid() = user_id);
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "recent_players_update_own" on public.recent_players;
 create policy "recent_players_update_own"
   on public.recent_players for update
   to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "recent_players_delete_own" on public.recent_players;
 create policy "recent_players_delete_own"
   on public.recent_players for delete
   to authenticated
-  using (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id);
 
 -- push_subscriptions: strictly own devices only
 drop policy if exists "push_sub_select_own" on public.push_subscriptions;
 create policy "push_sub_select_own"
   on public.push_subscriptions for select
   to authenticated
-  using (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "push_sub_insert_own" on public.push_subscriptions;
 create policy "push_sub_insert_own"
   on public.push_subscriptions for insert
   to authenticated
-  with check (auth.uid() = user_id);
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "push_sub_update_own" on public.push_subscriptions;
 create policy "push_sub_update_own"
   on public.push_subscriptions for update
   to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "push_sub_delete_own" on public.push_subscriptions;
 create policy "push_sub_delete_own"
   on public.push_subscriptions for delete
   to authenticated
-  using (auth.uid() = user_id);
+  using ((select auth.uid()) = user_id);
 
--- room_invites: sender can insert/view sent, receiver can view/update status
+-- room_invites: sender can insert (only accepted friends or recent_players) / view sent, receiver can view/update status
 drop policy if exists "room_invites_select_own" on public.room_invites;
 create policy "room_invites_select_own"
   on public.room_invites for select
   to authenticated
-  using (auth.uid() = sender_id or auth.uid() = receiver_id);
+  using ((select auth.uid()) = sender_id or (select auth.uid()) = receiver_id);
 
 drop policy if exists "room_invites_insert_sender" on public.room_invites;
 create policy "room_invites_insert_sender"
   on public.room_invites for insert
   to authenticated
   with check (
-    auth.uid() = sender_id
+    (select auth.uid()) = sender_id
     and not exists (
       select 1 from public.friendships f
       where f.status = 'blocked'
         and ((f.user_id = receiver_id and f.friend_id = sender_id)
           or (f.user_id = sender_id and f.friend_id = receiver_id))
+    )
+    and (
+      exists (
+        select 1 from public.friendships f
+        where f.status = 'accepted'
+          and ((f.user_id = sender_id and f.friend_id = receiver_id)
+            or (f.user_id = receiver_id and f.friend_id = sender_id))
+      )
+      or exists (
+        select 1 from public.recent_players rp
+        where rp.user_id = sender_id
+          and rp.peer_profile_id = receiver_id
+      )
     )
   );
 
@@ -300,8 +346,8 @@ drop policy if exists "room_invites_update_receiver" on public.room_invites;
 create policy "room_invites_update_receiver"
   on public.room_invites for update
   to authenticated
-  using (auth.uid() = receiver_id or auth.uid() = sender_id)
-  with check (auth.uid() = receiver_id or auth.uid() = sender_id);
+  using ((select auth.uid()) = receiver_id or (select auth.uid()) = sender_id)
+  with check ((select auth.uid()) = receiver_id or (select auth.uid()) = sender_id);
 
 -- ============================================================================
 -- Enable Supabase Realtime on room_invites and friendships

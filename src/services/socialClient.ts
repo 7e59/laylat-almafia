@@ -338,11 +338,13 @@ export async function sendFriendRequestByCode(
   }
 
   try {
-    const { data: target, error } = await client
-      .from('profiles')
-      .select('id, display_name')
-      .eq('friend_code', normalized)
-      .maybeSingle();
+    const { data: rpcRows, error } = await client.rpc(
+      'lookup_profile_by_friend_code',
+      { p_code: normalized }
+    );
+    const target = Array.isArray(rpcRows)
+      ? (rpcRows[0] as { id: string; display_name: string } | undefined)
+      : (rpcRows as { id: string; display_name: string } | null);
 
     if (error || !target) {
       return { ok: false, message: 'لم يتم العثور على لاعب بهذا الكود' };

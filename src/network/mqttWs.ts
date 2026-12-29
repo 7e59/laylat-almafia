@@ -88,6 +88,7 @@ export class MqttWsClient {
   private connackTimer: number | null = null;
   private subscriptions = new Set<string>();
   private rxBuf = new Uint8Array(0);
+  private openTimer: number | null = null;
   private opts: MqttWsOptions;
   private onVisibility: (() => void) | null = null;
   private onOnline: (() => void) | null = null;
@@ -141,7 +142,8 @@ export class MqttWsClient {
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
 
-      const openTimeout = window.setTimeout(() => {
+      this.clearOpenTimer();
+      this.openTimer = window.setTimeout(() => {
         if (ws.readyState !== WebSocket.OPEN) {
           try {
             ws.close();
@@ -152,7 +154,7 @@ export class MqttWsClient {
       }, 5000);
 
       ws.onopen = () => {
-        window.clearTimeout(openTimeout);
+        this.clearOpenTimer();
         if (this.closed) {
           ws.close();
           return;
@@ -189,11 +191,11 @@ export class MqttWsClient {
       };
 
       ws.onerror = () => {
-        window.clearTimeout(openTimeout);
+        this.clearOpenTimer();
       };
 
       ws.onclose = () => {
-        window.clearTimeout(openTimeout);
+        this.clearOpenTimer();
         this.clearConnackTimer();
         this.clearPing();
         if (this.closed) return;
@@ -325,14 +327,27 @@ export class MqttWsClient {
     }
   }
 
+  private clearOpenTimer() {
+    if (this.openTimer !== null) {
+      window.clearTimeout(this.openTimer);
+      this.openTimer = null;
+    }
+  }
+
   forceReconnect() {
     if (this.closed) return;
+    this.clearOpenTimer();
+    this.clearConnackTimer();
+    this.clearPing();
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     if (this.ws) {
       try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onerror = null;
         this.ws.onclose = null;
         this.ws.close();
       } catch {
@@ -345,6 +360,7 @@ export class MqttWsClient {
 
   destroy() {
     this.closed = true;
+    this.clearOpenTimer();
     this.clearConnackTimer();
     this.clearPing();
     if (this.onVisibility && typeof document !== 'undefined') {

@@ -61,6 +61,23 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
     setPeeking(false);
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!peeking) {
+        playCardPeek();
+        setPeeking(true);
+      }
+    }
+  };
+
+  const handleKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      setPeeking(false);
+    }
+  };
+
   return (
     <div
       className={`hold-peek-scene ${compact ? 'compact' : ''}`}
@@ -68,6 +85,9 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
       onPointerUp={endPeek}
       onPointerLeave={endPeek}
       onPointerCancel={endPeek}
+      onKeyDown={handleKeyDown}
+      onKeyUp={handleKeyUp}
+      onBlur={() => setPeeking(false)}
       onContextMenu={(e) => e.preventDefault()}
       role="button"
       tabIndex={0}
@@ -92,7 +112,7 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
                 border: '1px solid var(--brass-border)',
               }}
             />
-            <div className="stack-xs" style={{ gap: 2, textAlign: 'right' }}>
+            <div className="stack-xs" style={{ gap: 2, textAlign: 'start' }}>
               <span className="text-muted" style={{ fontSize: 12 }}>
                 بطاقة <bdi>{playerName}</bdi> السرية
               </span>
@@ -125,7 +145,7 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
               >
                 <RoleCrest role={roleId} size={20} />
               </div>
-              <div className="stack-xs" style={{ gap: 2, textAlign: 'right' }}>
+              <div className="stack-xs" style={{ gap: 2, textAlign: 'start' }}>
                 <span className="heading-lg" style={{ fontSize: 18 }}>
                   {role.name}
                 </span>
@@ -139,7 +159,7 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
             </span>
           </div>
 
-          <p className="text-secondary" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55, textAlign: 'right' }}>
+          <p className="text-secondary" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55, textAlign: 'start' }}>
             {role.shortDesc}
           </p>
 
@@ -156,7 +176,7 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
           )}
 
           {teammates.length > 0 && (
-            <div className="text-secondary" style={{ fontSize: 12.5, color: '#f08a8a', textAlign: 'right' }}>
+            <div className="text-secondary" style={{ fontSize: 12.5, color: '#f08a8a', textAlign: 'start' }}>
               فريقك:{' '}
               {teammates.map((t, i) => (
                 <span key={t.id}>
@@ -168,7 +188,7 @@ export const HoldToPeekCard: React.FC<HoldToPeekCardProps> = ({
           )}
 
           {loverPartnerName && (
-            <div className="text-secondary" style={{ fontSize: 12.5, color: 'var(--brass)', textAlign: 'right' }}>
+            <div className="text-secondary" style={{ fontSize: 12.5, color: 'var(--brass)', textAlign: 'start' }}>
               شريكك (العفوين): <bdi>{loverPartnerName}</bdi>
             </div>
           )}
