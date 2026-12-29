@@ -14,7 +14,7 @@ export class NarratorAudioEngine {
   private currentCleanup: (() => void) | null = null;
   private playSeq = 0;
   private unlocked = false;
-  private allowSpeechFallback = false;
+  private allowSpeechFallback = true;
   private gestureBound = false;
 
   constructor() {
@@ -169,24 +169,43 @@ export class NarratorAudioEngine {
       if (legacyOk) return true;
     }
 
-    // 3. Optional speechSynthesis fallback (disabled by default)
+    // 3. Automatic speechSynthesis fallback ONLY if both studio & legacy MP3 failed to load
+    // Ensures no night role is ever completely silent if an audio file is missing or blocked.
     if (
       this.allowSpeechFallback &&
       this.playSeq === mySeq &&
       typeof window !== 'undefined' &&
       'speechSynthesis' in window
     ) {
-      await new Promise<void>((resolve) => {
-        const u = new SpeechSynthesisUtterance(entry.scriptTashkeel);
-        u.lang = 'ar-SA';
-        u.rate = 0.92;
-        u.onend = () => resolve();
-        u.onerror = () => resolve();
-        window.speechSynthesis.speak(u);
-      });
-      return this.playSeq === mySeq;
+      try {
+        const spoken = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+          };
+          const safetyTimer = window.setTimeout(() => finish(false), 6500);
+          const u = new SpeechSynthesisUtterance(entry.scriptTashkeel);
+          u.lang = 'ar-SA';
+          u.rate = 0.9;
+          u.pitch = 0.85;
+          u.onend = () => {
+            window.clearTimeout(safetyTimer);
+            finish(true);
+          };
+          u.onerror = () => {
+            window.clearTimeout(safetyTimer);
+            finish(false);
+          };
+          window.speechSynthesis.speak(u);
+        });
+        if (spoken && this.playSeq === mySeq) return true;
+      } catch {
+        // fall through to noir chime
+      }
     }
-    // 4. Graceful noir chime fallback (never stalls or breaks queue for new roles without MP3)
+    // 4. Graceful noir chime fallback (never stalls or breaks queue)
     if (this.playSeq === mySeq) {
       playNoirRoleCue();
       await new Promise<void>((r) => setTimeout(r, 650));

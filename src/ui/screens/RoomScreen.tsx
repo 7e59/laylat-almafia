@@ -47,12 +47,14 @@ import {
   getRoleSeatCost,
   inspectPlayerForDetective,
   inspectPlayerForSpy,
+  normalizeRoleConfig,
   resolveDayVotes,
   resolveHunterRevenge,
   resolveNightPhase,
   revealMayorIdentity,
   sanitizeNightActionTargets,
   sanitizeSettings,
+  validateRoleDistribution,
 } from '../../engine/gameEngine';
 import { isMafiaTeam, ROLES, SPECIAL_ROLE_ORDER } from '../../engine/roles';
 import { KOFI_URL, openExternalUrl } from '../../utils/externalLinks';
@@ -507,6 +509,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const voiceEnabledRef = useRef(voiceEnabled);
   voiceEnabledRef.current = voiceEnabled;
   const nightSequenceRunningRef = useRef(false);
+  const nightSequenceMatchIdRef = useRef<number | null>(null);
+  const startingMatchAtRef = useRef(0);
   const nightResultShownAtRef = useRef(0);
 
   const clearConnectTimeout = () => {
@@ -546,6 +550,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
   const hostStateRef = useRef<{
     roomCode: string;
+    matchId: number;
+    seq: number;
     playMode: RoomPlayMode;
     nightStepTimeoutSec: number;
     nightStepEndsAt: number | null;
@@ -584,6 +590,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     tvDisplays: HostTvRecord[];
   }>({
     roomCode: '',
+    matchId: 1,
+    seq: 0,
     playMode: 'in_person',
     nightStepTimeoutSec: 30,
     nightStepEndsAt: null,
@@ -878,6 +886,39 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
   }, [snapshot?.stage]);
 
+  // Deterministic client-side UI reset whenever a new match starts in the same room
+  useEffect(() => {
+    if (!snapshot?.matchId) return;
+    stopNarrator();
+    setPeekedRole(false);
+    setSentRoleReady(false);
+    setPrivateFeedback(null);
+    setVoteSelection(null);
+    setVoteSubmitting(false);
+    setNightTargets([]);
+    setSpyChoice(null);
+    setNightSubmitting(false);
+    setSubmittedNightStep(null);
+    setHunterSelection(null);
+    setLastWillOpen(false);
+    setMyLastWillDraft('');
+    setTimelineOpen(false);
+    setChatDrawerOpen(false);
+    setChatRequestedChannel(null);
+    setLiveReactions([]);
+    setMayorBanner(null);
+    setGhostRoles(null);
+    setGhostLiveFeed([]);
+    setDeadChat([]);
+    setPublicChat([]);
+    setMafiaChat([]);
+    setGhostChat([]);
+    setMafiaDrafts({});
+    setMyGhostGuessIds([]);
+    setNightDecoyGuesses({});
+    setPrivacyShieldOpen(false);
+  }, [snapshot?.matchId]);
+
   // Mark visible chat messages as seen while the unified chat drawer is open
   useEffect(() => {
     if (!chatDrawerOpen) return;
@@ -977,9 +1018,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
 
     const sessionHighlights = computeSessionHighlights(sessionLeaderboardRef.current);
+    hs.seq += 1;
 
     return {
       roomCode: hs.roomCode,
+      matchId: hs.matchId,
+      seq: hs.seq,
       hostId: hostPlayerId,
       playMode: hs.playMode,
       nightStepTimeoutSec: hs.nightStepTimeoutSec,
@@ -1316,11 +1360,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   };
 
   const runAutomatedNightSequence = async () => {
-    // Single-flight guard: prevents concurrent ready_role packets or double-taps from cutting off night_start
-    if (nightSequenceRunningRef.current) return;
+    // Single-flight guard scoped to current matchId so stale prior rounds never block Round 2
+    const hs = hostStateRef.current;
+    const myMatchId = hs.matchId;
+    if (nightSequenceRunningRef.current && nightSequenceMatchIdRef.current === myMatchId) return;
     nightSequenceRunningRef.current = true;
+    nightSequenceMatchIdRef.current = myMatchId;
     try {
-      const hs = hostStateRef.current;
       hs.stage = 'night';
       hs.defenseTimer = null;
       hs.activeChaosEvent = null;
@@ -1332,10 +1378,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
       if (voiceEnabledRef.current) {
         await hostPlayNarratorClip('night_start');
+        if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
         await sleep(1500);
       } else {
         await sleep(1400);
       }
+      if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
 
       const steps = getActiveStepsForNight(
         hs.players,
@@ -1344,7 +1392,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       );
 
       for (const step of steps) {
-        if (hs.stage !== 'night') return;
+        if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
 
         hs.activeNightStep = step;
         hs.mafiaDrafts = {};
@@ -1382,11 +1430,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             return hostPlayNarratorClip(stepWakeClip(step));
           },
         });
-        if (!broadcastSent) {
+        if (!broadcastSent && hs.matchId === myMatchId) {
           broadcastState();
         }
 
-        if (hs.stage !== 'night') return;
+        if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
 
         hs.activeNightStep = null;
         hs.nightStepEndsAt = null;
@@ -1398,13 +1446,18 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         if (voiceEnabledRef.current) {
           // Brief calm gap after wake clip completes, then play full sleep clip + 1.5s safety pause
           await sleep(250);
+          if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
           await hostPlayNarratorClip(stepSleepClip(step));
+          if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
           // Tail buffer + calm eyes-closed safety pause (1.5s) before next role OR before Dawn
           await sleep(1500);
         } else {
           await sleep(900);
         }
+        if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
       }
+
+      if (hs.matchId !== myMatchId || hs.stage !== 'night') return;
 
       // Resolve night & announce morning (ALWAYS enter night_result even if Host is a Ghost!)
       const resolved = resolveNightPhase({
@@ -1427,6 +1480,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         correctMafiaVoterIds: [],
         winner: null,
       });
+
+      if (hs.matchId !== myMatchId) return;
 
       hs.players = resolved.players;
       hs.lastDoctorTargetId = hs.nightActions.doctorTargetId ?? null;
@@ -1456,7 +1511,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         playMorning();
       }
     } finally {
-      nightSequenceRunningRef.current = false;
+      if (nightSequenceMatchIdRef.current === myMatchId) {
+        nightSequenceRunningRef.current = false;
+        nightSequenceMatchIdRef.current = null;
+      }
     }
   };
 
@@ -2819,17 +2877,33 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     hostStopNarrator();
     stopNightAmbience();
     const hs = hostStateRef.current;
+    if (hs.nightStepDoneResolver) {
+      const resolvePending = hs.nightStepDoneResolver;
+      hs.nightStepDoneResolver = null;
+      resolvePending();
+    }
+    nightSequenceRunningRef.current = false;
+    nightSequenceMatchIdRef.current = null;
     hs.stage = 'lobby';
     hs.round = 1;
     hs.winner = null;
     hs.history = [];
+    hs.votes = [];
+    hs.nightActions = createEmptyNightActions();
+    hs.activeNightStep = null;
+    hs.narratorCaption = '';
     hs.discussionEndsAt = null;
     hs.defenseTimer = null;
     hs.nightStepEndsAt = null;
     hs.activeChaosEvent = null;
+    hs.runoffCandidateIds = null;
+    hs.lastDoctorTargetId = null;
+    hs.lastMutedTargetId = null;
+    hs.mutedPlayerIdToday = null;
     hs.lastNightOutcome = null;
     hs.lastVoteOutcome = null;
     hs.pendingHunterId = null;
+    hs.readyPlayerIds = new Set();
     hs.ghostLiveFeed = [];
     hs.deadChat = [];
     hs.publicChat = [];
@@ -2848,25 +2922,64 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setNightDecoyGuesses({});
     setMyLastWillDraft('');
     setTimelineOpen(false);
-    hs.peers = hs.peers.filter((p) => p.connected || p.peerId === 'HOST');
+    setLiveReactions([]);
+    const seenIds = new Set<string>();
+    hs.peers = hs.peers.filter((p) => {
+      if (!(p.connected || p.peerId === 'HOST')) return false;
+      if (seenIds.has(p.playerId)) return false;
+      seenIds.add(p.playerId);
+      return true;
+    });
+    hs.settings = normalizeRoleConfig(hs.settings, hs.peers.length);
     broadcastState();
   };
 
   const handleHostStartMatch = () => {
-    unlockNarratorAudio();
-    const hs = hostStateRef.current;
-    if (hs.peers.length < 4) return;
+    // Idempotent double-click guard (prevents double-dealing roles on rapid taps)
+    const now = Date.now();
+    if (now - startingMatchAtRef.current < 800) return;
+    startingMatchAtRef.current = now;
 
-    const cleanSettings = sanitizeSettings({
-      ...hs.settings,
-      playerCount: hs.peers.length,
+    unlockNarratorAudio();
+    hostStopNarrator();
+    stopNightAmbience();
+
+    const hs = hostStateRef.current;
+    // Cancel any lingering async night step waiter from a prior match before incrementing matchId
+    if (hs.nightStepDoneResolver) {
+      const resolvePending = hs.nightStepDoneResolver;
+      hs.nightStepDoneResolver = null;
+      resolvePending();
+    }
+    nightSequenceRunningRef.current = false;
+    nightSequenceMatchIdRef.current = null;
+
+    // Strictly deduplicate active connected peers (plus Host) and exclude any stale/TV entries
+    const seenIds = new Set<string>();
+    const activePeers = hs.peers.filter((p) => {
+      if (!(p.connected || p.peerId === 'HOST')) return false;
+      if (seenIds.has(p.playerId)) return false;
+      seenIds.add(p.playerId);
+      return true;
     });
+    hs.peers = activePeers;
+    if (activePeers.length < 4) return;
+
+    const cleanSettings = normalizeRoleConfig(hs.settings, activePeers.length);
     hs.settings = cleanSettings;
-    const names = hs.peers.map((p) => p.name);
+    const names = activePeers.map((p) => p.name);
     const players = assignPlayers(names, cleanSettings);
-    // Align player ids with lobby peer playerIds
+    // Align player IDs and avatars with active lobby peers
     players.forEach((p, idx) => {
-      p.id = hs.peers[idx].playerId;
+      p.id = activePeers[idx].playerId;
+      p.avatarId = activePeers[idx].avatarId ?? getDefaultAvatarId(idx);
+      p.alive = true;
+      p.eliminatedRound = undefined;
+      p.eliminationOrder = undefined;
+      p.lastWill = undefined;
+      p.ghostVoteUsed = false;
+      p.sniperShotUsed = false;
+      p.mayorRevealed = false;
     });
     // Relink lovers after ID alignment
     const lovers = players.filter((p) => p.role === 'lovers');
@@ -2875,15 +2988,29 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       lovers[1].loverPartnerId = lovers[0].id;
     }
 
+    const validation = validateRoleDistribution(players, cleanSettings);
+    if (!validation.valid) {
+      setErrorMsg('تعذّر التحقق من توازن الأدوار — يُرجى مراجعة إعدادات الغرفة');
+      return;
+    }
+
+    hs.matchId += 1;
     hs.players = players;
     hs.round = 1;
     hs.history = [];
     hs.winner = null;
+    hs.votes = [];
+    hs.nightActions = createEmptyNightActions();
+    hs.activeNightStep = null;
+    hs.narratorCaption = '';
+    hs.discussionEndsAt = null;
+    hs.defenseTimer = null;
+    hs.activeChaosEvent = null;
+    hs.runoffCandidateIds = null;
+    hs.pendingHunterId = null;
     hs.lastDoctorTargetId = null;
     hs.lastMutedTargetId = null;
     hs.mutedPlayerIdToday = null;
-    hs.defenseTimer = null;
-    hs.activeChaosEvent = null;
     hs.lastNightOutcome = null;
     hs.lastVoteOutcome = null;
     hs.ghostLiveFeed = [];
@@ -2894,6 +3021,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     hs.mafiaDrafts = {};
     hs.nightStepEndsAt = null;
     hs.unlockedGhostIds = new Set();
+    hs.readyPlayerIds = new Set();
+    hs.stage = 'role_reveal';
+
     setGhostRoles(null);
     setGhostLiveFeed([]);
     setDeadChat([]);
@@ -2904,15 +3034,25 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     setMyGhostGuessIds([]);
     setNightDecoyGuesses({});
     setMyLastWillDraft('');
+    setLastWillOpen(false);
     setTimelineOpen(false);
-    hs.readyPlayerIds = new Set();
-    hs.stage = 'role_reveal';
+    setChatDrawerOpen(false);
+    setChatRequestedChannel(null);
+    setLiveReactions([]);
+    setMayorBanner(null);
+    setVoteSelection(null);
+    setVoteSubmitting(false);
+    setNightTargets([]);
+    setSpyChoice(null);
+    setNightSubmitting(false);
+    setSubmittedNightStep(null);
+    setHunterSelection(null);
 
     // Deliver each player's secret role privately (strictly scoped by unique playerId)
     for (const p of players) {
       const payload = buildPrivateRoleForPlayer(players, p.id);
       if (!payload) continue;
-      const peer = hs.peers.find((x) => x.playerId === p.id);
+      const peer = activePeers.find((x) => x.playerId === p.id);
       if (peer?.peerId === 'HOST') {
         setPrivateRole(payload);
         setPeekedRole(false);
@@ -4884,6 +5024,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         <main className="screen" style={{ paddingTop: 16 }}>
           <div style={{ marginBlock: 'auto' }}>
             <PeekCard
+              key={`${snapshot.matchId ?? 1}_${myPublic.id}`}
               player={fakePlayer}
               teammates={fakeMates}
               loverPartner={fakePartner}

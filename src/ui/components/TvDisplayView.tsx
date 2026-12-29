@@ -105,6 +105,12 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   const discussionEndsAt =
     state?.stage === 'discussion' ? state.discussionEndsAt ?? null : null;
 
+  // Reset per-match TV overlays cleanly when a new round starts in the same room
+  useEffect(() => {
+    setShowCaseFile(false);
+    lastDefenseTickSecRef.current = -1;
+  }, [state?.matchId]);
+
   // Self-contained 1s timer ONLY when a discussion or defense timer is active
   useEffect(() => {
     if (!defenseEndsAt && !discussionEndsAt) return;

@@ -94,7 +94,7 @@ export const GAME_PRESETS: GamePreset[] = [
       return sanitizeSettings({
         ...current,
         playerCount: n,
-        mafiaCount: n <= 5 ? 1 : n <= 9 ? 2 : 3,
+        mafiaCount: n <= 6 ? 1 : n <= 9 ? 2 : 3,
         killsPerNight: 1,
         chaosMode: false,
         quickMode: false,
@@ -115,7 +115,7 @@ export const GAME_PRESETS: GamePreset[] = [
       return sanitizeSettings({
         ...current,
         playerCount: n,
-        mafiaCount: n <= 5 ? 1 : n <= 9 ? 2 : 3,
+        mafiaCount: n <= 6 ? 1 : n <= 9 ? 2 : 3,
         killsPerNight: 1,
         chaosMode: true,
         quickMode: false,
@@ -140,7 +140,7 @@ export const GAME_PRESETS: GamePreset[] = [
       return sanitizeSettings({
         ...current,
         playerCount: n,
-        mafiaCount: n <= 5 ? 1 : n <= 9 ? 2 : 3,
+        mafiaCount: n <= 6 ? 1 : n <= 9 ? 2 : 3,
         killsPerNight: n >= 11 ? 2 : 1,
         chaosMode: false,
         quickMode: false,
@@ -160,7 +160,9 @@ export const GAME_PRESETS: GamePreset[] = [
 ];
 
 export function getMaxMafiaForPlayers(playerCount: number): number {
-  return Math.max(1, Math.min(3, Math.floor((playerCount - 1) / 2)));
+  const safeN = Math.max(APP_CONFIG.minPlayers, Math.floor(playerCount));
+  // Strict balanced cap: 4-6 => 1, 7-9 => 2, 10-12 => 3, 13-20 => 4 (always < half of table)
+  return Math.max(1, Math.min(4, Math.floor((safeN - 1) / 3)));
 }
 
 const MAFIA_SPECIALS: SpecialRoleId[] = ['godfather', 'spy', 'silencer', 'muter'];
@@ -317,16 +319,95 @@ export function computeAutoBalancedSettings(current: GameSettings): GameSettings
     serial_killer: n >= 13,
   };
 
-  const mafiaCount = n <= 5 ? 1 : n <= 9 ? 2 : 3;
+  const mafiaCount = n <= 6 ? 1 : n <= 9 ? 2 : 3;
   const killsPerNight: 1 | 2 = n >= 12 ? 2 : 1;
 
-  return sanitizeSettings({
+  return normalizeRoleConfig({
     ...current,
     playerCount: n,
     mafiaCount,
     killsPerNight,
     specialRoles: roles,
+  }, n);
+}
+
+/**
+ * Mandatory normalization gate executed before every deal, in the lobby, and whenever
+ * active player count changes between rounds.
+ * Guarantees balanced Mafia count (< non-Mafia count) and valid special-role seats.
+ */
+export function normalizeRoleConfig(
+  settings: GameSettings,
+  activePlayerCount?: number
+): GameSettings {
+  const baseCount =
+    typeof activePlayerCount === 'number' && Number.isFinite(activePlayerCount)
+      ? activePlayerCount
+      : settings.playerCount;
+  const clean = sanitizeSettings({
+    ...settings,
+    playerCount: baseCount,
   });
+  // Hard invariant: Mafia team must always be strictly smaller than non-Mafia team
+  const strictMax = Math.min(
+    getMaxMafiaForPlayers(clean.playerCount),
+    Math.max(1, Math.floor((clean.playerCount - 1) / 2))
+  );
+  if (clean.mafiaCount > strictMax) {
+    return sanitizeSettings({ ...clean, mafiaCount: strictMax });
+  }
+  return clean;
+}
+
+export interface RoleDistributionValidation {
+  valid: boolean;
+  errors: string[];
+  mafiaCount: number;
+  nonMafiaCount: number;
+}
+
+/**
+ * Validates a dealt player list against normalized settings before broadcasting roles.
+ */
+export function validateRoleDistribution(
+  players: Player[],
+  settings: GameSettings
+): RoleDistributionValidation {
+  const clean = normalizeRoleConfig(settings, players.length);
+  const errors: string[] = [];
+
+  const uniqueIds = new Set(players.map((p) => p.id));
+  if (uniqueIds.size !== players.length) {
+    errors.push('duplicate_player_ids');
+  }
+  if (players.length !== clean.playerCount) {
+    errors.push(`player_count_mismatch:${players.length}!=${clean.playerCount}`);
+  }
+
+  let mafiaCount = 0;
+  let nonMafiaCount = 0;
+  for (const p of players) {
+    if (isMafiaTeam(p.role)) mafiaCount++;
+    else nonMafiaCount++;
+
+    if (p.role !== 'mafia' && p.role !== 'citizen') {
+      if (!clean.specialRoles[p.role as SpecialRoleId]) {
+        errors.push(`disabled_role_dealt:${p.role}`);
+      }
+    }
+  }
+
+  const maxMafia = getMaxMafiaForPlayers(players.length);
+  if (mafiaCount < 1) errors.push('no_mafia');
+  if (mafiaCount > maxMafia) errors.push(`too_many_mafia:${mafiaCount}>${maxMafia}`);
+  if (mafiaCount >= nonMafiaCount) errors.push(`instant_mafia_majority:${mafiaCount}>=${nonMafiaCount}`);
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    mafiaCount,
+    nonMafiaCount,
+  };
 }
 
 export function buildRoleDeck(settings: GameSettings): RoleId[] {

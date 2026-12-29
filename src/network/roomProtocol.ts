@@ -107,6 +107,8 @@ export interface TvAwardEntry {
 
 export interface PublicTvState {
   roomCode: string;
+  matchId?: number;
+  seq?: number;
   hostId?: string;
   joinUrl: string;
   playMode: RoomPlayMode;
@@ -177,6 +179,8 @@ export interface DefenseTimerState {
 
 export interface RoomPublicSnapshot {
   roomCode: string;
+  matchId?: number;
+  seq?: number;
   hostId?: string;
   playMode: RoomPlayMode;
   nightStepTimeoutSec: number;

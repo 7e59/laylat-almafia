@@ -36,12 +36,15 @@ import {
   getPublicRevealedRole,
   inspectPlayerForDetective,
   inspectPlayerForSpy,
+  normalizeRoleConfig,
   resolveDayVotes,
   resolveHunterRevenge,
   resolveNightPhase,
   sanitizeNightActionTargets,
   sanitizeSettings,
+  validateRoleDistribution,
 } from './gameEngine';
+import { NARRATOR_MANIFEST, type NarratorClipId } from '../audio/narratorManifest';
 import type { GameState, Player } from './types';
 
 function makePlayer(
@@ -1814,5 +1817,164 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
         fallback: 'صديقك',
       })
     ).toBe('صديقك');
+  });
+
+  it('تقييد توازن توزيع الأدوار (v3.0.3): يستحيل توزيع 4 مافيا في 9 لاعبين ويطابق عدد اللاعبين دائماً', () => {
+    // Attempt an extreme unbalanced 9-player setup (4 mafia + 1 doctor + 4 citizens)
+    const unbalanced = createDefaultSettings();
+    unbalanced.playerCount = 9;
+    unbalanced.mafiaCount = 4;
+    unbalanced.specialRoles.doctor = true;
+    unbalanced.specialRoles.detective = false;
+
+    const normalized = normalizeRoleConfig(unbalanced, 9);
+    expect(normalized.playerCount).toBe(9);
+    expect(normalized.mafiaCount).toBeLessThanOrEqual(2);
+
+    const names9 = Array.from({ length: 9 }, (_, i) => `لاعب ${i + 1}`);
+    const dealt9 = assignPlayers(names9, normalized);
+    const check9 = validateRoleDistribution(dealt9, normalized);
+    expect(check9.valid).toBe(true);
+    expect(check9.mafiaCount).toBeLessThanOrEqual(2);
+    expect(check9.mafiaCount).toBeLessThan(check9.nonMafiaCount);
+    expect(dealt9).toHaveLength(9);
+
+    // Exhaustive balance check across 4..12 players for all presets and auto-balance
+    for (let n = 4; n <= 12; n++) {
+      const names = Array.from({ length: n }, (_, i) => `P${i + 1}`);
+      const auto = computeAutoBalancedSettings({ ...createDefaultSettings(), playerCount: n });
+      const dealtAuto = assignPlayers(names, auto);
+      const valAuto = validateRoleDistribution(dealtAuto, auto);
+      expect(valAuto.valid).toBe(true);
+      expect(valAuto.mafiaCount).toBeLessThan(valAuto.nonMafiaCount);
+
+      for (const preset of GAME_PRESETS) {
+        const applied = normalizeRoleConfig(
+          preset.apply({ ...createDefaultSettings(), playerCount: n }),
+          n
+        );
+        const dealtPreset = assignPlayers(names, applied);
+        const valPreset = validateRoleDistribution(dealtPreset, applied);
+        expect(valPreset.valid).toBe(true);
+        expect(valPreset.mafiaCount).toBeLessThan(valPreset.nonMafiaCount);
+      }
+    }
+
+    // Detect duplicate IDs in validation
+    const dupPlayers = [...dealt9];
+    dupPlayers[1] = { ...dupPlayers[1], id: dupPlayers[0].id };
+    expect(validateRoleDistribution(dupPlayers, normalized).valid).toBe(false);
+  });
+
+  it('بدء جولة جديدة في نفس الغرفة (v3.0.3): ينقل matchId وseq ويحفظ سجل الشرف مع تصفير حالة الجولة', async () => {
+    const { buildPublicTvState } = await import('../services/roomComms');
+    const { createEmptySessionLeaderboard, recordRoundInSessionLeaderboard } = await import(
+      '../services/sessionLeaderboard'
+    );
+
+    // Round 1 finishes with winners
+    let lb = createEmptySessionLeaderboard();
+    const r1Players: Player[] = [
+      makePlayer('p_1', 'حمود', 'sniper', 1, { sniperShotUsed: true, alive: false }),
+      makePlayer('p_2', 'دانه', 'mayor', 2, { mayorRevealed: true, alive: true }),
+      makePlayer('p_3', 'سارة', 'mafia', 3, { alive: false, ghostVoteUsed: true }),
+      makePlayer('p_4', 'عمر', 'doctor', 4, { alive: true }),
+    ];
+    lb = recordRoundInSessionLeaderboard(lb, {
+      players: r1Players,
+      winner: {
+        type: 'citizens',
+        title: 'فاز العفوين',
+        reason: '',
+        winnerPlayerIds: ['p_1', 'p_2', 'p_4'],
+      },
+    });
+    expect(lb.roundsCompleted).toBe(1);
+
+    // Round 2 starts cleanly with matchId = 2 and fresh player flags
+    const r2Settings = normalizeRoleConfig(createDefaultSettings(), 4);
+    const r2Players = assignPlayers(['حمود', 'دانه', 'سارة', 'عمر'], r2Settings);
+    expect(r2Players.every((p) => p.alive && !p.sniperShotUsed && !p.mayorRevealed && !p.ghostVoteUsed)).toBe(true);
+
+    const tvState = buildPublicTvState({
+      snapshot: {
+        roomCode: '7788',
+        matchId: 2,
+        seq: 14,
+        hostId: 'p_1',
+        playMode: 'in_person',
+        nightStepTimeoutSec: 30,
+        nightStepEndsAt: null,
+        stage: 'role_reveal',
+        round: 1,
+        settings: r2Settings,
+        players: r2Players.map((p, idx) => ({
+          id: p.id,
+          seatNumber: idx + 1,
+          name: p.name,
+          alive: true,
+          isHost: idx === 0,
+          connected: true,
+        })),
+        activeNightStep: null,
+        narratorCaption: '',
+        discussionEndsAt: null,
+        defenseTimer: null,
+        activeChaosEvent: null,
+        lastDoctorTargetId: null,
+        lastMutedTargetId: null,
+        mutedPlayerIdToday: null,
+        runoffCandidateIds: null,
+        lastNightOutcome: null,
+        lastVoteOutcome: null,
+        pendingHunterId: null,
+        votedPlayerIds: [],
+        readyPlayerIds: [],
+        history: [],
+        winner: null,
+        sessionRoundsCompleted: lb.roundsCompleted,
+      },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=7788',
+    });
+
+    expect(tvState.matchId).toBe(2);
+    expect(tvState.seq).toBe(14);
+    expect(tvState.stage).toBe('role_reveal');
+    expect(tvState.sessionRoundsCompleted).toBe(1);
+  });
+
+  it('تغطية صوت الراوي 100% لجميع الأدوار الليلية بما فيها القنّاص (ملفات MP3 موجودة فعلياً)', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const publicDir = path.resolve(process.cwd(), 'public');
+
+    const nightRolesWithAudio = [
+      'mafia',
+      'godfather',
+      'silencer',
+      'muter',
+      'spy',
+      'serial_killer',
+      'sniper',
+      'doctor',
+      'bodyguard',
+      'detective',
+      'gambler',
+      'lovers',
+    ] as const;
+
+    for (const role of nightRolesWithAudio) {
+      const wakeId = `${role}_wake` as NarratorClipId;
+      const sleepId = `${role}_sleep` as NarratorClipId;
+      expect(NARRATOR_MANIFEST[wakeId]).toBeDefined();
+      expect(NARRATOR_MANIFEST[sleepId]).toBeDefined();
+
+      const wakePath = path.join(publicDir, NARRATOR_MANIFEST[wakeId].file);
+      const sleepPath = path.join(publicDir, NARRATOR_MANIFEST[sleepId].file);
+      expect(fs.existsSync(wakePath)).toBe(true);
+      expect(fs.existsSync(sleepPath)).toBe(true);
+      expect(fs.statSync(wakePath).size).toBeGreaterThan(1000);
+      expect(fs.statSync(sleepPath).size).toBeGreaterThan(1000);
+    }
   });
 });

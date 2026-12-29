@@ -365,6 +365,8 @@ export function buildPublicTvState(params: {
 
   return {
     roomCode: snapshot.roomCode,
+    matchId: snapshot.matchId,
+    seq: snapshot.seq,
     hostId: snapshot.hostId ?? snapshot.players.find((p) => p.isHost)?.id,
     joinUrl,
     playMode: snapshot.playMode,
