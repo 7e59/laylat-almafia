@@ -49,7 +49,7 @@ interface RoomChatDrawerProps {
 const QUICK_REPLIES: Record<ChatChannel, string[]> = {
   public: ['أشك فيه', 'بريء', 'ننتظر الدفاع'],
   mafia: ['أوافق على الهدف', 'نغيّر الهدف', 'انتبهوا من المحقق'],
-  ghost: ['كنت متأكداً!', 'التصويت ساخن', 'بانتظار الفجر'],
+  ghost: ['كنت متأكداً!', 'بانتظار الفجر'],
 };
 
 export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
