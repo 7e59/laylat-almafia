@@ -63,11 +63,13 @@ export function getSupabaseClient(): SupabaseClient | null {
 }
 
 /**
- * Pure URL parser for `?room=XXXX&autoJoin=1` links (shared by App, RoomScreen, Push click & tests).
+ * Pure URL parser for `?room=XXXX&autoJoin=1` and `?room=XXXX&tv=1` links
+ * (shared by App, RoomScreen, Push click & tests).
  */
 export function parseRoomUrlParams(search: string): {
   roomCode: string;
   autoJoin: boolean;
+  tvMode: boolean;
 } {
   try {
     const params = new URLSearchParams(search);
@@ -75,9 +77,12 @@ export function parseRoomUrlParams(search: string): {
     const autoJoin =
       roomCode.length === 4 &&
       (params.get('autoJoin') === '1' || params.get('autoJoin') === 'true');
-    return { roomCode: roomCode.length === 4 ? roomCode : '', autoJoin };
+    const tvMode =
+      roomCode.length === 4 &&
+      (params.get('tv') === '1' || params.get('tv') === 'true');
+    return { roomCode: roomCode.length === 4 ? roomCode : '', autoJoin, tvMode };
   } catch {
-    return { roomCode: '', autoJoin: false };
+    return { roomCode: '', autoJoin: false, tvMode: false };
   }
 }
 

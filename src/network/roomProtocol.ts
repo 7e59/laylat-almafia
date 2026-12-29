@@ -52,6 +52,56 @@ export type NightRoleStepId =
   | 'detective'
   | 'gambler';
 
+export type TvStage =
+  | 'lobby'
+  | 'role_reveal'
+  | 'night'
+  | 'dawn'
+  | 'discussion'
+  | 'voting'
+  | 'defense'
+  | 'vote_result'
+  | 'hunter_revenge'
+  | 'gameover';
+
+export interface TvPublicPlayer {
+  id: string;
+  seatNumber: number;
+  name: string;
+  isAlive: boolean;
+  isSilenced: boolean;
+  isConnected: boolean;
+  voteCount: number;
+  revealedRole?: RoleId;
+  revealedLastWill?: string;
+}
+
+export interface TvAwardEntry {
+  title: string;
+  playerName: string;
+  subtitle: string;
+}
+
+export interface PublicTvState {
+  roomCode: string;
+  joinUrl: string;
+  playMode: RoomPlayMode;
+  stage: TvStage;
+  round: number;
+  players: TvPublicPlayer[];
+  readyCount: number;
+  votedCount: number;
+  nightLabel: string;
+  discussionEndsAt: number | null;
+  defenseTimer: DefenseTimerState | null;
+  activeChaosEvent: ChaosEvent | null;
+  dawnSummaryLines: string[];
+  dawnKilledWills: { name: string; will: string }[];
+  voteSummaryLine: string | null;
+  winner: WinnerInfo | null;
+  awards: TvAwardEntry[];
+}
+
 export interface PublicPlayerView {
   id: string;
   seatNumber: number;
@@ -123,6 +173,7 @@ export interface RoomPublicSnapshot {
 /** Messages sent from Client -> Host */
 export type ClientToHostMsg =
   | { type: 'join'; name: string; reconnectPlayerId?: string; profileId?: string }
+  | { type: 'JOIN_AS_TV'; tvId?: string }
   | { type: 'ready_role' }
   | {
       type: 'night_action';
@@ -141,6 +192,9 @@ export type ClientToHostMsg =
 /** Messages sent from Host -> Client */
 export type HostToClientMsg =
   | { type: 'joined'; playerId: string; snapshot: RoomPublicSnapshot }
+  | { type: 'TV_JOINED'; tvId: string; state: PublicTvState }
+  | { type: 'PUBLIC_TV_STATE'; state: PublicTvState }
+  | { type: 'FULL_TV_SYNC'; tvId: string; state: PublicTvState }
   | { type: 'state'; snapshot: RoomPublicSnapshot }
   | {
       type: 'FULL_STATE_SYNC';

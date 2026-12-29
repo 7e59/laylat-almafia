@@ -99,11 +99,23 @@ export const App: React.FC = () => {
     initialCode: string;
     autoJoin?: boolean;
     autoReconnect?: boolean;
+    initialTvMode?: boolean;
   }>(() => {
     if (typeof window === 'undefined') return { open: false, initialCode: '' };
-    const { roomCode: code, autoJoin } = parseRoomUrlParams(window.location.search);
+    const { roomCode: code, autoJoin, tvMode } = parseRoomUrlParams(window.location.search);
     if (code.length === 4) {
-      return { open: true, initialCode: code, autoJoin };
+      return { open: true, initialCode: code, autoJoin, initialTvMode: tvMode };
+    }
+    try {
+      const tvRaw = sessionStorage.getItem('laylat_almafia_tv_session_v1');
+      if (tvRaw) {
+        const tvParsed = JSON.parse(tvRaw) as { roomCode?: string };
+        if (tvParsed.roomCode && tvParsed.roomCode.length === 4) {
+          return { open: true, initialCode: tvParsed.roomCode, initialTvMode: true };
+        }
+      }
+    } catch {
+      // ignore
     }
     try {
       const raw =
@@ -582,6 +594,7 @@ export const App: React.FC = () => {
           initialRoomCode={roomMode.initialCode}
           autoJoin={roomMode.autoJoin}
           autoReconnect={roomMode.autoReconnect}
+          initialTvMode={roomMode.initialTvMode}
           onExit={() => setRoomMode({ open: false, initialCode: '' })}
         />
       </div>

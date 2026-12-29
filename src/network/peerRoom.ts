@@ -150,6 +150,185 @@ export function createHostRoom(callbacks: {
   };
 }
 
+/**
+ * Connects a dedicated TV / Projector Display to an existing room using `JOIN_AS_TV`.
+ * Never joins as a player, never gets a role, and automatically re-syncs via `FULL_TV_SYNC`.
+ */
+export function joinRoomAsTv(
+  roomCode: string,
+  callbacks: {
+    onConnected: () => void;
+    onMessage: (msg: HostToClientMsg) => void;
+    onHostActivity?: () => void;
+    onConnectionStateChange?: (connected: boolean) => void;
+    onError: (message: string) => void;
+  },
+  reconnectTvId?: string
+): ClientRoomController {
+  const cleanCode = roomCode.replace(/\D/g, '');
+  const baseTopic = `${TOPIC_PREFIX}/${cleanCode}`;
+  const c2hTopic = `${baseTopic}/c2h`;
+  const broadcastTopic = `${baseTopic}/broadcast`;
+  const myPeerId = randomClientId('tv');
+  const myDirectTopic = `${baseTopic}/h2c/${myPeerId}`;
+
+  let joined = false;
+  let destroyed = false;
+  const timers: number[] = [];
+  let heartbeatInterval: number | null = null;
+
+  const clearAllTimers = () => {
+    while (timers.length > 0) {
+      const t = timers.pop();
+      if (t !== undefined) window.clearTimeout(t);
+    }
+  };
+
+  const startHeartbeat = () => {
+    if (heartbeatInterval !== null) return;
+    heartbeatInterval = window.setInterval(() => {
+      if (!destroyed && joined) {
+        const env: ClientEnvelope = { from: myPeerId, heartbeat: true };
+        client.publish(c2hTopic, JSON.stringify(env));
+      }
+    }, 5000);
+  };
+
+  const stopHeartbeat = () => {
+    if (heartbeatInterval !== null) {
+      window.clearInterval(heartbeatInterval);
+      heartbeatInterval = null;
+    }
+  };
+
+  const sendTvJoinPacket = () => {
+    if (destroyed) return;
+    const env: ClientEnvelope = {
+      from: myPeerId,
+      msg: {
+        type: 'JOIN_AS_TV',
+        tvId: reconnectTvId,
+      },
+    };
+    client.publish(c2hTopic, JSON.stringify(env));
+  };
+
+  const client = new MqttWsClient({
+    urls: MQTT_BROKERS,
+    clientId: randomClientId(`mafia_tv_${cleanCode}`),
+    onConnect: () => {
+      client.subscribe(broadcastTopic);
+      client.subscribe(myDirectTopic);
+      callbacks.onConnectionStateChange?.(true);
+
+      if (joined) {
+        timers.push(window.setTimeout(sendTvJoinPacket, 250));
+      } else {
+        for (const delay of [200, 1200, 2600, 4400, 6400, 8200]) {
+          timers.push(window.setTimeout(sendTvJoinPacket, delay));
+        }
+        timers.push(
+          window.setTimeout(() => {
+            if (!joined && !destroyed) {
+              callbacks.onError(
+                'تعذّر ربط شاشة العرض — تأكد أن المضيف فتح الغرفة وأن الرمز صحيح'
+              );
+              client.destroy();
+            }
+          }, 9500)
+        );
+      }
+    },
+    onDisconnect: () => {
+      callbacks.onConnectionStateChange?.(false);
+    },
+    onResume: () => {
+      if (joined && !destroyed) {
+        sendTvJoinPacket();
+      }
+    },
+    onMessage: (_topic, payload) => {
+      try {
+        const parsed = JSON.parse(payload) as
+          | HostToClientMsg
+          | { type: 'room_closed' }
+          | { type: 'host_ready' }
+          | { type: 'host_ping' };
+        if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) return;
+
+        if (parsed.type === 'host_ping') {
+          callbacks.onHostActivity?.();
+          return;
+        }
+        if (parsed.type === 'host_ready') {
+          callbacks.onHostActivity?.();
+          if (!destroyed) sendTvJoinPacket();
+          return;
+        }
+        if (parsed.type === 'room_closed') {
+          callbacks.onError('أغلق المضيف الغرفة');
+          return;
+        }
+
+        callbacks.onHostActivity?.();
+
+        if (
+          parsed.type === 'TV_JOINED' ||
+          parsed.type === 'FULL_TV_SYNC' ||
+          parsed.type === 'PUBLIC_TV_STATE'
+        ) {
+          clearAllTimers();
+          if (!joined) {
+            joined = true;
+            startHeartbeat();
+            callbacks.onConnected();
+          }
+          callbacks.onMessage(parsed);
+          return;
+        }
+
+        // Only forward TV-safe messages (audio sync & errors)
+        if (
+          joined &&
+          (parsed.type === 'NARRATOR_PLAY' ||
+            parsed.type === 'NARRATOR_STOP' ||
+            parsed.type === 'error')
+        ) {
+          callbacks.onMessage(parsed);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    onError: (msg) => {
+      clearAllTimers();
+      callbacks.onError(msg);
+    },
+  });
+
+  return {
+    send: (msg) => {
+      const env: ClientEnvelope = { from: myPeerId, msg };
+      client.publish(c2hTopic, JSON.stringify(env));
+    },
+    forceReconnect: () => {
+      client.forceReconnect();
+    },
+    destroy: () => {
+      destroyed = true;
+      clearAllTimers();
+      stopHeartbeat();
+      try {
+        const env: ClientEnvelope = { from: myPeerId, leave: true };
+        client.publish(c2hTopic, JSON.stringify(env));
+      } catch {
+        // ignore
+      }
+      client.destroy();
+    },
+  };
+}
+
 export interface ClientRoomController {
   send: (msg: ClientToHostMsg) => void;
   forceReconnect: () => void;
@@ -336,3 +515,4 @@ export function joinHostRoom(
     },
   };
 }
+

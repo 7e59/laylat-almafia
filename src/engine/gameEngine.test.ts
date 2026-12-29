@@ -849,18 +849,26 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(rateLimited.ok).toBe(false);
     expect(rateLimited.cooldownSec).toBeGreaterThan(0);
 
-    // 3. Direct ?room=XXXX&autoJoin=1 URL parsing
+    // 3. Direct ?room=XXXX&autoJoin=1 and ?room=XXXX&tv=1 URL parsing
     expect(parseRoomUrlParams('?room=6801&autoJoin=1')).toEqual({
       roomCode: '6801',
       autoJoin: true,
+      tvMode: false,
+    });
+    expect(parseRoomUrlParams('?room=6801&tv=1')).toEqual({
+      roomCode: '6801',
+      autoJoin: false,
+      tvMode: true,
     });
     expect(parseRoomUrlParams('?room=6801')).toEqual({
       roomCode: '6801',
       autoJoin: false,
+      tvMode: false,
     });
     expect(parseRoomUrlParams('?room=12&autoJoin=1')).toEqual({
       roomCode: '',
       autoJoin: false,
+      tvMode: false,
     });
   });
 
@@ -1226,5 +1234,93 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     const hostAfterNight = resolved.players.find((p) => p.id === 'p_1');
     expect(hostAfterNight?.alive).toBe(false);
     expect(resolved.outcome.summaryLines.length).toBeGreaterThan(0);
+  });
+
+  it('وضع شاشة العرض (TV Mode): لا تسرّب PUBLIC_TV_STATE أي دور سري قبل النهاية، وتكتم المضيف تلقائياً منعاً للصدى في in_person', async () => {
+    const {
+      buildPublicTvState,
+      shouldMuteHostLocalNarrator,
+      shouldSendNarratorToTv,
+    } = await import('../services/roomComms');
+
+    const fullPlayers = [
+      { id: 'p_1', seatNumber: 1, name: 'المضيف', role: 'mafia' as const, alive: true },
+      { id: 'p_2', seatNumber: 2, name: 'أحمد', role: 'doctor' as const, alive: true },
+      { id: 'p_3', seatNumber: 3, name: 'سارة', role: 'detective' as const, alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'عمر', role: 'citizen' as const, alive: false, eliminatedRound: 1 },
+    ];
+
+    const nightSnap = {
+      roomCode: '4821',
+      playMode: 'in_person' as const,
+      nightStepTimeoutSec: 30,
+      nightStepEndsAt: null,
+      stage: 'night' as const,
+      round: 1,
+      settings: createDefaultSettings(),
+      players: fullPlayers.map((p) => ({
+        id: p.id,
+        seatNumber: p.seatNumber,
+        name: p.name,
+        alive: p.alive,
+        isHost: p.id === 'p_1',
+        connected: true,
+        revealedRole: undefined,
+      })),
+      activeNightStep: 'mafia' as const,
+      narratorCaption: 'دور المافيا',
+      discussionEndsAt: null,
+      defenseTimer: null,
+      activeChaosEvent: null,
+      lastDoctorTargetId: null,
+      lastMutedTargetId: null,
+      mutedPlayerIdToday: null,
+      runoffCandidateIds: null,
+      lastNightOutcome: null,
+      lastVoteOutcome: null,
+      pendingHunterId: null,
+      votedPlayerIds: [],
+      readyPlayerIds: [],
+      history: [],
+      winner: null,
+    };
+
+    // 1. During night: ZERO living roles leaked, generic night label only, TV not added as player
+    const nightTv = buildPublicTvState({
+      snapshot: nightSnap,
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4821',
+      fullPlayersForGameOver: fullPlayers,
+    });
+    expect(nightTv.players).toHaveLength(4);
+    expect(nightTv.players.every((p) => p.revealedRole === undefined)).toBe(true);
+    expect(nightTv.nightLabel).toBe('دور المافيا…');
+    expect(nightTv.winner).toBeNull();
+
+    // 2. During gameover: ALL roles & winner revealed cleanly
+    const overTv = buildPublicTvState({
+      snapshot: {
+        ...nightSnap,
+        stage: 'game_over',
+        winner: {
+          type: 'citizens',
+          title: 'فاز المواطنون',
+          reason: 'تم إقصاء المافيا',
+          winnerPlayerIds: ['p_2', 'p_3', 'p_4'],
+        },
+      },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4821',
+      fullPlayersForGameOver: fullPlayers,
+    });
+    expect(overTv.stage).toBe('gameover');
+    expect(overTv.players.find((p) => p.id === 'p_1')?.revealedRole).toBe('mafia');
+    expect(overTv.players.find((p) => p.id === 'p_2')?.revealedRole).toBe('doctor');
+    expect(overTv.winner?.type).toBe('citizens');
+
+    // 3. Anti-echo audio routing policy
+    expect(shouldSendNarratorToTv(1, true)).toBe(true);
+    expect(shouldSendNarratorToTv(0, true)).toBe(false);
+    expect(shouldMuteHostLocalNarrator('in_person', 1, false)).toBe(true);
+    expect(shouldMuteHostLocalNarrator('in_person', 1, true)).toBe(false);
+    expect(shouldMuteHostLocalNarrator('remote', 1, false)).toBe(false);
   });
 });

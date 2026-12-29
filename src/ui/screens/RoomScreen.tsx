@@ -62,6 +62,7 @@ import type {
 import {
   createHostRoom,
   joinHostRoom,
+  joinRoomAsTv,
   type ClientRoomController,
   type HostRoomController,
 } from '../../network/peerRoom';
@@ -75,6 +76,7 @@ import type {
   NightRoleStepId,
   PrivateRolePayload,
   PublicPlayerView,
+  PublicTvState,
   RoomChatMessage,
   RoomPlayMode,
   RoomPublicSnapshot,
@@ -87,6 +89,7 @@ import { ModalPortal } from '../components/ModalPortal';
 import { countUnreadChatMessages, RoomChatDrawer } from '../components/RoomChatDrawer';
 import {
   buildFullStateSyncMessage,
+  buildPublicTvState,
   canPlayerSendChat,
   checkChatRateLimit,
   clearHostRoomSnapshot,
@@ -94,6 +97,8 @@ import {
   loadHostRoomSnapshot,
   saveHostRoomSnapshot,
   shouldBroadcastNarratorAudio,
+  shouldMuteHostLocalNarrator,
+  shouldSendNarratorToTv,
   type PersistedHostSnapshot,
 } from '../../services/roomComms';
 import {
@@ -137,6 +142,7 @@ import {
 
 const PUBLIC_WEB_URL = 'https://7e59.github.io/laylat-almafia/';
 const SESSION_KEY = 'laylat_almafia_room_session_v1';
+const TV_SESSION_KEY = 'laylat_almafia_tv_session_v1';
 
 interface SavedRoomSession {
   roomCode: string;
@@ -168,9 +174,10 @@ function clearRoomQueryParam(): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
-    if (url.searchParams.has('room') || url.searchParams.has('autoJoin')) {
+    if (url.searchParams.has('room') || url.searchParams.has('autoJoin') || url.searchParams.has('tv')) {
       url.searchParams.delete('room');
       url.searchParams.delete('autoJoin');
+      url.searchParams.delete('tv');
       const nextUrl = `${url.pathname}${url.search}${url.hash}`;
       window.history.replaceState({}, '', nextUrl);
     }
@@ -198,7 +205,15 @@ interface RoomScreenProps {
   initialRoomCode?: string;
   autoJoin?: boolean;
   autoReconnect?: boolean;
+  initialTvMode?: boolean;
   onExit: () => void;
+}
+
+interface HostTvRecord {
+  peerId: string;
+  tvId: string;
+  connected: boolean;
+  lastSeen: number;
 }
 
 interface HostPeerRecord {
@@ -328,10 +343,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   initialRoomCode = '',
   autoJoin = false,
   autoReconnect = false,
+  initialTvMode = false,
   onExit,
 }) => {
-  const [entryMode, setEntryMode] = useState<'choose' | 'host' | 'guest'>(
-    initialRoomCode || autoReconnect ? 'guest' : 'choose'
+  const [entryMode, setEntryMode] = useState<'choose' | 'host' | 'guest' | 'tv_join' | 'tv_active'>(
+    initialTvMode ? 'tv_join' : initialRoomCode || autoReconnect ? 'guest' : 'choose'
   );
   const [savedSession, setSavedSession] = useState<SavedRoomSession | null>(() =>
     loadSavedRoomSession()
@@ -420,9 +436,22 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     loadHostRoomSnapshot()
   );
 
+  // Dedicated TV Display Mode state (standalone TV & Host anti-echo controls)
+  const [tvDisplayCount, setTvDisplayCount] = useState(0);
+  const [hostOverridePlayLocal, setHostOverridePlayLocal] = useState(false);
+  const hostOverridePlayLocalRef = useRef(hostOverridePlayLocal);
+  hostOverridePlayLocalRef.current = hostOverridePlayLocal;
+  const [standaloneTvState, setStandaloneTvState] = useState<PublicTvState | null>(null);
+  const [standaloneTvMuted, setStandaloneTvMuted] = useState(false);
+  const standaloneTvMutedRef = useRef(standaloneTvMuted);
+  standaloneTvMutedRef.current = standaloneTvMuted;
+  const [standaloneTvQr, setStandaloneTvQr] = useState<string | null>(null);
+  const autoTvJoinedRef = useRef(false);
+
   // Controllers & Host authoritative refs
   const hostCtrlRef = useRef<HostRoomController | null>(null);
   const clientCtrlRef = useRef<ClientRoomController | null>(null);
+  const tvCtrlRef = useRef<ClientRoomController | null>(null);
   const connectTimeoutRef = useRef<number | null>(null);
   const voiceEnabledRef = useRef(voiceEnabled);
   voiceEnabledRef.current = voiceEnabled;
@@ -453,6 +482,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         // ignore
       }
       clientCtrlRef.current = null;
+    }
+    if (tvCtrlRef.current) {
+      try {
+        tvCtrlRef.current.destroy();
+      } catch {
+        // ignore
+      }
+      tvCtrlRef.current = null;
     }
   };
 
@@ -493,6 +530,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     mafiaChat: RoomChatMessage[];
     ghostChat: RoomChatMessage[];
     mafiaDrafts: MafiaDraftMap;
+    tvDisplays: HostTvRecord[];
   }>({
     roomCode: '',
     playMode: 'in_person',
@@ -530,6 +568,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     mafiaChat: [],
     ghostChat: [],
     mafiaDrafts: {},
+    tvDisplays: [],
   });
 
   const refreshSocialLists = async (profileId: string) => {
@@ -586,7 +625,21 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   }, [snapshot?.stage, socialProfile?.id]);
 
   useEffect(() => {
-    if (autoReconnect && savedSession && !autoReconnectedRef.current) {
+    if (initialTvMode && initialRoomCode.length === 4 && !autoTvJoinedRef.current) {
+      autoTvJoinedRef.current = true;
+      setJoinCode(initialRoomCode);
+      let prevTvId: string | undefined;
+      try {
+        const raw = sessionStorage.getItem(TV_SESSION_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { roomCode?: string; tvId?: string };
+          if (parsed.roomCode === initialRoomCode) prevTvId = parsed.tvId;
+        }
+      } catch {
+        // ignore
+      }
+      handleJoinTvDisplay(initialRoomCode, prevTvId);
+    } else if (autoReconnect && savedSession && !autoReconnectedRef.current) {
       autoReconnectedRef.current = true;
       setJoinCode(savedSession.roomCode);
       setMyName(savedSession.name);
@@ -597,7 +650,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       setJoinCode(initialRoomCode);
       handleJoinGuest(initialRoomCode, preferredName);
     }
-  }, [autoReconnect, autoJoin, initialRoomCode, savedSession]);
+  }, [initialTvMode, autoReconnect, autoJoin, initialRoomCode, savedSession]);
 
   // Host heartbeat monitor: mark silent guests as disconnected after 26s
   useEffect(() => {
@@ -676,8 +729,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   // Live tick for synchronized discussion countdown, defense timer & remote night step countdown
   useEffect(() => {
     const hasDiscussionTimer =
-      snapshot?.stage === 'discussion' && Boolean(snapshot.discussionEndsAt);
-    const hasDefenseTimer = Boolean(snapshot?.defenseTimer);
+      (snapshot?.stage === 'discussion' && Boolean(snapshot.discussionEndsAt)) ||
+      (standaloneTvState?.stage === 'discussion' && Boolean(standaloneTvState.discussionEndsAt));
+    const hasDefenseTimer =
+      Boolean(snapshot?.defenseTimer) || Boolean(standaloneTvState?.defenseTimer);
     const hasNightStepTimer =
       snapshot?.stage === 'night' && Boolean(snapshot.nightStepEndsAt);
     if (!hasDiscussionTimer && !hasDefenseTimer && !hasNightStepTimer) return;
@@ -702,7 +757,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [snapshot?.stage, snapshot?.discussionEndsAt, snapshot?.defenseTimer, snapshot?.nightStepEndsAt]);
+  }, [
+    snapshot?.stage,
+    snapshot?.discussionEndsAt,
+    snapshot?.defenseTimer,
+    snapshot?.nightStepEndsAt,
+    standaloneTvState?.stage,
+    standaloneTvState?.discussionEndsAt,
+    standaloneTvState?.defenseTimer,
+  ]);
 
   // Auto-close chat drawer on critical full-screen reports (Dawn Report & Game Over)
   useEffect(() => {
@@ -860,26 +923,59 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     });
   };
 
+  const buildCurrentPublicTvState = (snap: RoomPublicSnapshot): PublicTvState => {
+    const hs = hostStateRef.current;
+    return buildPublicTvState({
+      snapshot: snap,
+      joinUrl: `${PUBLIC_WEB_URL}?room=${snap.roomCode}`,
+      votes: hs.votes,
+      fullPlayersForGameOver: snap.stage === 'game_over' ? hs.players : undefined,
+    });
+  };
+
   const broadcastState = () => {
     const snap = buildSnapshot();
     setSnapshot(snap);
     hostCtrlRef.current?.broadcast({ type: 'state', snapshot: snap });
+    const hs = hostStateRef.current;
+    const connectedTvs = hs.tvDisplays.filter((t) => t.connected);
+    if (connectedTvs.length > 0) {
+      const tvStatePacket = buildCurrentPublicTvState(snap);
+      for (const tv of connectedTvs) {
+        hostCtrlRef.current?.sendTo(tv.peerId, {
+          type: 'PUBLIC_TV_STATE',
+          state: tvStatePacket,
+        });
+      }
+    }
     persistHostState();
   };
 
   const hostPlayNarratorClip = async (clipId: NarratorClipId): Promise<void> => {
     const hs = hostStateRef.current;
+    const connectedTvs = hs.tvDisplays.filter((t) => t.connected);
+    const audioPacket: HostToClientMsg = {
+      type: 'NARRATOR_PLAY',
+      clipId,
+      timestamp: Date.now(),
+    };
     if (shouldBroadcastNarratorAudio(hs.playMode, voiceEnabledRef.current)) {
-      hostCtrlRef.current?.broadcast({
-        type: 'NARRATOR_PLAY',
-        clipId,
-        timestamp: Date.now(),
-      });
+      hostCtrlRef.current?.broadcast(audioPacket);
+    } else if (shouldSendNarratorToTv(connectedTvs.length, voiceEnabledRef.current)) {
+      for (const tv of connectedTvs) {
+        hostCtrlRef.current?.sendTo(tv.peerId, audioPacket);
+      }
     }
-    if (voiceEnabledRef.current && !localNarratorMutedRef.current) {
+    const muteLocalForTv = shouldMuteHostLocalNarrator(
+      hs.playMode,
+      connectedTvs.length,
+      hostOverridePlayLocalRef.current
+    );
+    if (voiceEnabledRef.current && !localNarratorMutedRef.current && !muteLocalForTv) {
       await playNarratorClip(clipId);
     } else if (voiceEnabledRef.current) {
-      await sleep(1800);
+      // Allow TV / remote players enough time to hear the clip cleanly
+      await sleep(3400);
     }
   };
 
@@ -888,23 +984,41 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     gapMs = 500
   ): Promise<void> => {
     const hs = hostStateRef.current;
+    const connectedTvs = hs.tvDisplays.filter((t) => t.connected);
+    const audioPacket: HostToClientMsg = {
+      type: 'NARRATOR_PLAY',
+      sequence: clips,
+      gapMs,
+      timestamp: Date.now(),
+    };
     if (shouldBroadcastNarratorAudio(hs.playMode, voiceEnabledRef.current)) {
-      hostCtrlRef.current?.broadcast({
-        type: 'NARRATOR_PLAY',
-        sequence: clips,
-        gapMs,
-        timestamp: Date.now(),
-      });
+      hostCtrlRef.current?.broadcast(audioPacket);
+    } else if (shouldSendNarratorToTv(connectedTvs.length, voiceEnabledRef.current)) {
+      for (const tv of connectedTvs) {
+        hostCtrlRef.current?.sendTo(tv.peerId, audioPacket);
+      }
     }
-    if (voiceEnabledRef.current && !localNarratorMutedRef.current) {
+    const muteLocalForTv = shouldMuteHostLocalNarrator(
+      hs.playMode,
+      connectedTvs.length,
+      hostOverridePlayLocalRef.current
+    );
+    if (voiceEnabledRef.current && !localNarratorMutedRef.current && !muteLocalForTv) {
       await playNarratorSequence(clips, gapMs);
     }
   };
 
   const hostStopNarrator = () => {
     stopNarrator();
-    if (hostStateRef.current.playMode === 'remote') {
+    const hs = hostStateRef.current;
+    if (hs.playMode === 'remote') {
       hostCtrlRef.current?.broadcast({ type: 'NARRATOR_STOP' });
+    } else {
+      for (const tv of hs.tvDisplays) {
+        if (tv.connected) {
+          hostCtrlRef.current?.sendTo(tv.peerId, { type: 'NARRATOR_STOP' });
+        }
+      }
     }
   };
 
@@ -1685,6 +1799,33 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       },
       onClientMessage: (peerId, msg) => {
         const hs = hostStateRef.current;
+        if (msg.type === 'JOIN_AS_TV') {
+          // Strictly isolated from hs.peers and hs.players — TV NEVER gets a role or vote!
+          const existingTv = hs.tvDisplays.find(
+            (t) => t.peerId === peerId || (msg.tvId && t.tvId === msg.tvId)
+          );
+          const tvId = existingTv?.tvId ?? msg.tvId ?? `tv_${Date.now().toString(36)}`;
+          if (existingTv) {
+            existingTv.peerId = peerId;
+            existingTv.connected = true;
+            existingTv.lastSeen = Date.now();
+          } else {
+            hs.tvDisplays.push({
+              peerId,
+              tvId,
+              connected: true,
+              lastSeen: Date.now(),
+            });
+          }
+          setTvDisplayCount(hs.tvDisplays.filter((t) => t.connected).length);
+          const snap = buildSnapshot();
+          ctrl.sendTo(peerId, {
+            type: 'FULL_TV_SYNC',
+            tvId,
+            state: buildCurrentPublicTvState(snap),
+          });
+          return;
+        }
         if (msg.type === 'join') {
           // Support seamless reconnect during an active match (even before stale WebRTC socket times out!)
           if (hs.stage !== 'lobby') {
@@ -1800,6 +1941,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       },
       onClientHeartbeat: (peerId) => {
         const hs = hostStateRef.current;
+        const tv = hs.tvDisplays.find((t) => t.peerId === peerId);
+        if (tv) {
+          tv.connected = true;
+          tv.lastSeen = Date.now();
+          setTvDisplayCount(hs.tvDisplays.filter((t) => t.connected).length);
+          return;
+        }
         const peer = hs.peers.find((p) => p.peerId === peerId);
         if (peer) {
           const wasOffline = !peer.connected;
@@ -1813,6 +1961,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       },
       onClientDisconnect: (peerId) => {
         const hs = hostStateRef.current;
+        const tvIdx = hs.tvDisplays.findIndex((t) => t.peerId === peerId);
+        if (tvIdx >= 0) {
+          hs.tvDisplays.splice(tvIdx, 1);
+          setTvDisplayCount(hs.tvDisplays.filter((t) => t.connected).length);
+          return;
+        }
         if (hs.stage === 'lobby') {
           hs.peers = hs.peers.filter((p) => p.peerId !== peerId);
           hs.settings = sanitizeSettings({
@@ -2046,6 +2200,84 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     );
 
     clientCtrlRef.current = ctrl;
+  };
+
+  const handleJoinTvDisplay = (overrideCode?: string, reconnectTvId?: string) => {
+    unlockNarratorAudio();
+    const code = (overrideCode ?? joinCode).replace(/\D/g, '');
+    if (code.length !== 4) {
+      setErrorMsg('أدخل رمز الغرفة المكوّن من 4 أرقام');
+      return;
+    }
+    destroyActiveControllers();
+    setErrorMsg(null);
+    setConnecting(true);
+
+    connectTimeoutRef.current = window.setTimeout(() => {
+      destroyActiveControllers();
+      setConnecting(false);
+      setErrorMsg('تعذّر ربط شاشة العرض — تأكد أن المضيف فتح الغرفة وأن الرمز صحيح');
+    }, 10000);
+
+    const ctrl = joinRoomAsTv(
+      code,
+      {
+        onConnected: () => {
+          clearConnectTimeout();
+          setConnecting(false);
+          setConnectionLost(false);
+          setEntryMode('tv_active');
+        },
+        onConnectionStateChange: (ok) => {
+          setConnectionLost(!ok);
+        },
+        onMessage: (msg: HostToClientMsg) => {
+          if (msg.type === 'FULL_TV_SYNC' || msg.type === 'TV_JOINED') {
+            setStandaloneTvState(msg.state);
+            setEntryMode('tv_active');
+            try {
+              sessionStorage.setItem(
+                TV_SESSION_KEY,
+                JSON.stringify({ roomCode: code, tvId: msg.tvId })
+              );
+            } catch {
+              // ignore
+            }
+            QRCode.toDataURL(msg.state.joinUrl, {
+              width: 240,
+              margin: 1,
+              color: { dark: '#0d0c0e', light: '#ffffff' },
+            })
+              .then(setStandaloneTvQr)
+              .catch(() => {});
+          } else if (msg.type === 'PUBLIC_TV_STATE') {
+            setStandaloneTvState(msg.state);
+            if (msg.state.stage === 'gameover') {
+              playVictory();
+            }
+          } else if (msg.type === 'NARRATOR_PLAY') {
+            if (!standaloneTvMutedRef.current) {
+              if (msg.sequence && msg.sequence.length > 0) {
+                void playNarratorSequence(msg.sequence, msg.gapMs ?? 500);
+              } else if (msg.clipId) {
+                void playNarratorClip(msg.clipId);
+              }
+            }
+          } else if (msg.type === 'NARRATOR_STOP') {
+            stopNarrator();
+          } else if (msg.type === 'error') {
+            setErrorMsg(msg.message);
+          }
+        },
+        onError: (msg) => {
+          clearConnectTimeout();
+          setConnecting(false);
+          setErrorMsg(msg);
+        },
+      },
+      reconnectTvId
+    );
+    tvCtrlRef.current = ctrl;
   };
 
   const sendAction = (msg: ClientToHostMsg) => {
@@ -2483,7 +2715,41 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     />
   );
 
-  /* 1. Entry Choose / Host Form / Guest Form */
+  /* 0. Dedicated Standalone TV / Projector Display (Connected via JOIN_AS_TV) */
+  if (entryMode === 'tv_active' && standaloneTvState) {
+    return (
+      <TvDisplayView
+        tvState={standaloneTvState}
+        qrDataUrl={standaloneTvQr}
+        nowTs={nowTs}
+        isStandaloneTv
+        tvMuted={standaloneTvMuted}
+        onToggleTvMute={() => {
+          unlockNarratorAudio();
+          setStandaloneTvMuted((prev) => {
+            const next = !prev;
+            if (next) stopNarrator();
+            return next;
+          });
+        }}
+        connectionLost={connectionLost}
+        onCloseTvMode={() => {
+          stopNarrator();
+          destroyActiveControllers();
+          clearRoomQueryParam();
+          try {
+            sessionStorage.removeItem(TV_SESSION_KEY);
+          } catch {
+            // ignore
+          }
+          setStandaloneTvState(null);
+          setEntryMode('choose');
+        }}
+      />
+    );
+  }
+
+  /* 1. Entry Choose / Host Form / Guest Form / TV Join Form */
   if (!snapshot) {
     return (
       <>
@@ -2610,6 +2876,18 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 >
                   الانضمام إلى غرفة برمز
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-full"
+                  disabled={connecting}
+                  style={{ borderColor: 'var(--brass-border)', color: 'var(--brass)' }}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setEntryMode('tv_join');
+                  }}
+                >
+                  شاشة عرض (TV) للمجلس
+                </button>
               </div>
 
               <FriendsPanel
@@ -2658,6 +2936,60 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   : errorMsg
                   ? 'إعادة المحاولة'
                   : 'فتح الغرفة الآن'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-full"
+                onClick={() => {
+                  destroyActiveControllers();
+                  clearRoomQueryParam();
+                  setConnecting(false);
+                  setErrorMsg(null);
+                  setEntryMode('choose');
+                }}
+              >
+                رجوع
+              </button>
+            </div>
+          )}
+
+          {entryMode === 'tv_join' && (
+            <div className="stack-md" style={{ marginBlock: 'auto' }}>
+              <div className="stack-xs">
+                <h2 className="heading-lg">ربط شاشة عرض (TV)</h2>
+                <p className="text-secondary" style={{ margin: 0, fontSize: 14 }}>
+                  تعمل هذه الشاشة للعرض السينمائي وصوت الراوي فقط — لا تشارك كلاعب ولا تكشف أي دور سري.
+                </p>
+              </div>
+              <div className="stack-xs">
+                <label className="section-label" htmlFor="tv-room-code">
+                  رمز الغرفة (4 أرقام)
+                </label>
+                <input
+                  id="tv-room-code"
+                  type="tel"
+                  inputMode="numeric"
+                  dir="ltr"
+                  className="text-input tabular"
+                  style={{ textAlign: 'center', fontSize: 22, fontWeight: 600 }}
+                  value={joinCode}
+                  maxLength={4}
+                  placeholder="4821"
+                  onChange={(e) => setJoinCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                />
+              </div>
+              {errorMsg && (
+                <div className="surface-card accent-tint" style={{ fontSize: 14 }}>
+                  {errorMsg}
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-full"
+                disabled={connecting || joinCode.replace(/\D/g, '').length !== 4}
+                onClick={() => handleJoinTvDisplay()}
+              >
+                {connecting ? 'جاري ربط شاشة العرض…' : 'فتح شاشة العرض (TV)'}
               </button>
               <button
                 type="button"
@@ -3497,6 +3829,24 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   <span className="switch-thumb" />
                 </button>
               </div>
+              {tvDisplayCount > 0 && snapshot.playMode === 'in_person' && (
+                <div
+                  className="surface-card brass-tint row-between"
+                  style={{ padding: '10px 12px', gap: 8, flexWrap: 'wrap' }}
+                >
+                  <span style={{ fontSize: 12.5, color: 'var(--brass)', fontWeight: 600 }}>
+                    الصوت يعمل على شاشة العرض ({tvDisplayCount}) — كتم تلقائي لمنع الصدى
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ minHeight: 30, paddingInline: 10, fontSize: 11.5 }}
+                    onClick={() => setHostOverridePlayLocal((v) => !v)}
+                  >
+                    {hostOverridePlayLocal ? 'كتم جوالي مجدداً' : 'تشغيل على جوالي أيضاً'}
+                  </button>
+                </div>
+              )}
               {voiceEnabled && (
                 <button
                   type="button"

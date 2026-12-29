@@ -1,4 +1,5 @@
-import { isMafiaTeam } from '../engine/roles';
+import { computeRoundAwards } from '../engine/awards';
+import { isMafiaTeam, ROLES } from '../engine/roles';
 import type {
   ChaosEvent,
   DayVoteOutcome,
@@ -6,6 +7,7 @@ import type {
   NightOutcome,
   Player,
   RoundLog,
+  VoteRecord,
   WinnerInfo,
 } from '../engine/types';
 import type {
@@ -16,10 +18,13 @@ import type {
   HostToClientMsg,
   NightRoleStepId,
   PrivateRolePayload,
+  PublicTvState,
   RoomChatMessage,
   RoomPlayMode,
   RoomPublicSnapshot,
   RoomStage,
+  TvPublicPlayer,
+  TvStage,
 } from '../network/roomProtocol';
 
 /**
@@ -133,6 +138,155 @@ export function shouldBroadcastNarratorAudio(
   voiceEnabled: boolean
 ): boolean {
   return playMode === 'remote' && voiceEnabled;
+}
+
+/**
+ * Determines whether narrator audio commands should be routed to connected TV displays.
+ */
+export function shouldSendNarratorToTv(
+  tvDisplayCount: number,
+  voiceEnabled: boolean
+): boolean {
+  return tvDisplayCount > 0 && voiceEnabled;
+}
+
+/**
+ * Anti-echo rule: in `in_person` mode when a TV display is connected, automatically
+ * mute the Host phone's local narrator speaker unless the Host explicitly overrides it.
+ */
+export function shouldMuteHostLocalNarrator(
+  playMode: RoomPlayMode,
+  tvDisplayCount: number,
+  hostLocalOverride = false
+): boolean {
+  return playMode === 'in_person' && tvDisplayCount > 0 && !hostLocalOverride;
+}
+
+const GENERIC_TV_NIGHT_LABELS: Record<NightRoleStepId, string> = {
+  mafia: 'دور المافيا…',
+  silencer: 'دور المُعطّل…',
+  muter: 'دور المُخرِس…',
+  spy: 'دور الجاسوس…',
+  serial_killer: 'دور القاتل المتسلسل…',
+  doctor: 'دور الطبيب…',
+  bodyguard: 'دور الحارس…',
+  detective: 'دور المحقق…',
+  gambler: 'دور المراهن…',
+};
+
+/**
+ * Builds a STRICTLY PUBLIC TV state packet (`PUBLIC_TV_STATE`).
+ * Guarantees zero leakage of secret roles, night actions, mafia/ghost chat, or detective results
+ * before `gameover`.
+ */
+export function buildPublicTvState(params: {
+  snapshot: RoomPublicSnapshot;
+  joinUrl: string;
+  votes?: VoteRecord[];
+  fullPlayersForGameOver?: Player[];
+}): PublicTvState {
+  const { snapshot, joinUrl, votes = [], fullPlayersForGameOver } = params;
+  const isGameOver = snapshot.stage === 'game_over';
+
+  // Tally public live votes during voting
+  const voteCounts = new Map<string, number>();
+  if (snapshot.stage === 'voting' || snapshot.stage === 'vote_result') {
+    for (const v of votes) {
+      if (v.targetId) {
+        voteCounts.set(v.targetId, (voteCounts.get(v.targetId) ?? 0) + (v.weight || 1));
+      }
+    }
+  }
+
+  const tvPlayers: TvPublicPlayer[] = snapshot.players.map((p) => {
+    const fullP = isGameOver
+      ? fullPlayersForGameOver?.find((fp) => fp.id === p.id)
+      : undefined;
+    return {
+      id: p.id,
+      seatNumber: p.seatNumber,
+      name: p.name,
+      isAlive: p.alive,
+      isSilenced: p.alive && snapshot.mutedPlayerIdToday === p.id,
+      isConnected: p.connected,
+      voteCount: voteCounts.get(p.id) ?? 0,
+      revealedRole: isGameOver ? fullP?.role ?? p.revealedRole : p.revealedRole,
+      revealedLastWill: !p.alive ? p.revealedLastWill : undefined,
+    };
+  });
+
+  let tvStage: TvStage;
+  if (snapshot.defenseTimer && snapshot.stage === 'discussion') {
+    tvStage = 'defense';
+  } else if (snapshot.stage === 'night_result') {
+    tvStage = 'dawn';
+  } else if (snapshot.stage === 'game_over') {
+    tvStage = 'gameover';
+  } else {
+    tvStage = snapshot.stage;
+  }
+
+  const nightLabel =
+    snapshot.stage === 'night'
+      ? snapshot.activeNightStep
+        ? GENERIC_TV_NIGHT_LABELS[snapshot.activeNightStep]
+        : 'حلّ الليل على المدينة… أغمضوا أعينكم جميعاً'
+      : '';
+
+  const dawnKilledWills =
+    snapshot.lastNightOutcome?.killedPlayerIds
+      .map((id) => snapshot.players.find((p) => p.id === id))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p && p.revealedLastWill))
+      .map((p) => ({ name: p.name, will: p.revealedLastWill! })) ?? [];
+
+  const voteSummaryLine = snapshot.lastVoteOutcome
+    ? snapshot.lastVoteOutcome.eliminatedPlayerId
+      ? (() => {
+          const elim = snapshot.players.find(
+            (p) => p.id === snapshot.lastVoteOutcome?.eliminatedPlayerId
+          );
+          if (!elim) return 'تم الإقصاء بالتصويت';
+          const roleSuffix = elim.revealedRole
+            ? ` — دوره: ${ROLES[elim.revealedRole].name}`
+            : '';
+          return `تم إقصاء ${elim.name}${roleSuffix}`;
+        })()
+      : 'لم يُقصَ أحد في التصويت'
+    : null;
+
+  const awards =
+    isGameOver &&
+    snapshot.winner &&
+    fullPlayersForGameOver &&
+    fullPlayersForGameOver.length > 0
+      ? computeRoundAwards(fullPlayersForGameOver, snapshot.winner, snapshot.history).map(
+          (a) => ({
+            title: a.title,
+            playerName: a.playerName,
+            subtitle: a.detail,
+          })
+        )
+      : [];
+
+  return {
+    roomCode: snapshot.roomCode,
+    joinUrl,
+    playMode: snapshot.playMode,
+    stage: tvStage,
+    round: snapshot.round,
+    players: tvPlayers,
+    readyCount: snapshot.readyPlayerIds.length,
+    votedCount: snapshot.votedPlayerIds.length,
+    nightLabel,
+    discussionEndsAt: snapshot.discussionEndsAt,
+    defenseTimer: snapshot.defenseTimer,
+    activeChaosEvent: snapshot.activeChaosEvent,
+    dawnSummaryLines: snapshot.lastNightOutcome?.summaryLines ?? [],
+    dawnKilledWills,
+    voteSummaryLine,
+    winner: isGameOver ? snapshot.winner : null,
+    awards,
+  };
 }
 
 /**
