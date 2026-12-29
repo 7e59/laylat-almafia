@@ -36,6 +36,33 @@ export function computeRoundAwards(
     });
   }
 
+  // 2b. Master of Disguise (Muter muted self or Mafia ally and Mafia won)
+  const muter = players.find((p) => p.role === 'muter');
+  if (
+    muter &&
+    winner.type === 'mafia' &&
+    allEvents.some((e) => e.includes('تمويه ذكي! أخرس المُخرِس'))
+  ) {
+    awards.push({
+      title: 'أستاذ التمويه',
+      playerName: muter.name,
+      detail: 'أخرس نفسه أو حليفه بذكاء ليبعد الشبهات حتى فوز المافيا',
+    });
+  }
+
+  // 2c. Cold Sacrifice (Mafia targeted one of its own / self for deception)
+  if (
+    allEvents.some(
+      (e) => e.includes('تضحية ماكرة!') || e.includes('حركة تمويه جريئة')
+    )
+  ) {
+    awards.push({
+      title: 'التضحية الباردة',
+      playerName: 'فريق المافيا',
+      detail: 'ضحّت المافيا بأحد أعضائها ليلاً لخلط الأوراق وإبعاد الشبهات',
+    });
+  }
+
   // 3. Mastermind (Undetected Mafia / Serial Killer / Jester / Gambler winner)
   const mastermind = players.find(
     (p) =>

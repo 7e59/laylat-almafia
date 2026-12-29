@@ -472,6 +472,36 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     <EyeIcon size={18} />
                   </div>
                   <div className="stack-xs" style={{ gap: 2 }}>
+                    <span style={{ fontWeight: 500 }}>السماح باستهداف النفس والحلفاء</span>
+                    <span className="text-muted">
+                      يسمح للمافيا والمُخرِس بالتضحية والتمويه الليلي المتقدم
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.allowSelfAndAllyTargeting !== false}
+                  className={`switch ${
+                    settings.allowSelfAndAllyTargeting !== false ? 'checked' : ''
+                  }`}
+                  onClick={() =>
+                    update({
+                      allowSelfAndAllyTargeting:
+                        settings.allowSelfAndAllyTargeting === false,
+                    })
+                  }
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="rule-row-meta">
+                  <div className="rule-icon-box">
+                    <EyeIcon size={18} />
+                  </div>
+                  <div className="stack-xs" style={{ gap: 2 }}>
                     <span style={{ fontWeight: 500 }}>كشف دور المقتول ليلاً</span>
                     <span className="text-muted">
                       عرض دور الضحية في إعلان نتائج الليلة

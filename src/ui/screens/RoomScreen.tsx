@@ -1774,8 +1774,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         lastMutedTargetId: hs.lastMutedTargetId,
         alivePlayerIds: aliveIds,
         mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: hs.settings.allowSelfAndAllyTargeting !== false,
+        spyChoice: msg.spyChoice,
       });
-      if (safeTargets.length === 0 && msg.step !== 'sniper') return;
+      const isMafiaSkip = msg.step === 'mafia' && Boolean(msg.skipKill);
+      if (safeTargets.length === 0 && msg.step !== 'sniper' && !isMafiaSkip) return;
 
       const targetNames = (ids: string[]) =>
         ids
@@ -1784,16 +1787,26 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           .join(' و ');
 
       if (msg.step === 'mafia') {
-        hs.nightActions.mafiaTargets = safeTargets;
-        pushGhostFeed(`المافيا استهدفت: ${targetNames(safeTargets)}`);
+        if (isMafiaSkip) {
+          hs.nightActions.mafiaTargets = [];
+          hs.nightActions.mafiaSkippedKill = true;
+          hs.nightActions.mafiaActorId = actor.id;
+          pushGhostFeed('اختارت المافيا الصمت وتخطي القتل هذه الليلة');
+        } else {
+          hs.nightActions.mafiaTargets = safeTargets;
+          hs.nightActions.mafiaSkippedKill = false;
+          hs.nightActions.mafiaActorId = actor.id;
+          pushGhostFeed(`المافيا استهدفت: ${targetNames(safeTargets)}`);
+        }
       } else if (msg.step === 'silencer') {
         hs.nightActions.silencerTargetId = safeTargets[0];
-        if (hs.nightActions.mafiaTargets.length === 0) {
+        if (hs.nightActions.mafiaTargets.length === 0 && !hs.nightActions.mafiaSkippedKill) {
           hs.nightActions.mafiaTargets = [safeTargets[0]];
         }
         pushGhostFeed(`المُعطّل عطّل قدرة: ${targetNames([safeTargets[0]])}`);
       } else if (msg.step === 'muter') {
         hs.nightActions.muterTargetId = safeTargets[0];
+        hs.nightActions.muterActorId = actor.id;
         pushGhostFeed(`المُخرِس أخرس: ${targetNames([safeTargets[0]])}`);
       } else if (msg.step === 'serial_killer') {
         hs.nightActions.serialKillerTargetId = safeTargets[0];
@@ -1809,6 +1822,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         hs.nightActions.spyChoice = msg.spyChoice;
         if (msg.spyChoice === 'kill') {
           hs.nightActions.mafiaTargets = safeTargets.slice(0, hs.settings.killsPerNight);
+          hs.nightActions.mafiaSkippedKill = false;
+          hs.nightActions.mafiaActorId = actor.id;
           pushGhostFeed(`الجاسوس شارك في استهداف: ${targetNames(hs.nightActions.mafiaTargets)}`);
         } else if (msg.spyChoice === 'spy') {
           hs.nightActions.spyTargetId = safeTargets[0];
@@ -4650,6 +4665,26 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   </div>
 
                   <div className="rule-row" style={{ padding: 12 }}>
+                    <span style={{ fontSize: 14 }}>السماح باستهداف النفس والحلفاء</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={lobbySettings.allowSelfAndAllyTargeting !== false}
+                      className={`switch ${
+                        lobbySettings.allowSelfAndAllyTargeting !== false ? 'checked' : ''
+                      }`}
+                      onClick={() =>
+                        handleHostUpdateSettings({
+                          allowSelfAndAllyTargeting:
+                            lobbySettings.allowSelfAndAllyTargeting === false,
+                        })
+                      }
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="rule-row" style={{ padding: 12 }}>
                     <span style={{ fontSize: 14 }}>إظهار تفاصيل التصويت</span>
                     <button
                       type="button"
@@ -5275,12 +5310,19 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   <div className="stack-xs">
                     {alivePublic
                       .filter((p) => {
+                        const allowTacticalSelfAlly =
+                          snapshot.settings.allowSelfAndAllyTargeting !== false;
                         if (
                           step === 'mafia' ||
                           step === 'silencer' ||
                           step === 'muter' ||
-                          step === 'spy'
+                          step === 'serial_killer'
                         ) {
+                          if (allowTacticalSelfAlly) return true;
+                          return p.id !== myPublic.id && !myTeammateIds.has(p.id);
+                        }
+                        if (step === 'spy') {
+                          if (spyChoice === 'kill' && allowTacticalSelfAlly) return true;
                           return p.id !== myPublic.id && !myTeammateIds.has(p.id);
                         }
                         if (step === 'doctor') {
@@ -5302,6 +5344,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                         const active = isSingleTarget
                           ? nightTargets[0] === p.id
                           : nightTargets.includes(p.id);
+                        const isSelfRow = p.id === myPublic.id;
+                        const isMafiaAllyRow =
+                          isMafiaTeam(privateRole.role) && myTeammateIds.has(p.id);
                         const mafiaDraftPickers =
                           step === 'mafia' && snapshot.playMode === 'remote'
                             ? Object.entries(mafiaDrafts)
@@ -5337,6 +5382,22 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                               <span className="player-name">
                                 <bdi>{p.name}</bdi>
                               </span>
+                              {isSelfRow && (
+                                <span
+                                  className="text-muted"
+                                  style={{ fontSize: 11, fontWeight: 600 }}
+                                >
+                                  (أنت)
+                                </span>
+                              )}
+                              {isMafiaAllyRow && (
+                                <span
+                                  className="team-tag mafia"
+                                  style={{ fontSize: 11, padding: '2px 7px' }}
+                                >
+                                  حليف مافيا
+                                </span>
+                              )}
                               {mafiaDraftPickers.map((pickerName) => (
                                 <span
                                   key={pickerName}
@@ -5358,6 +5419,30 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                         );
                       })}
                   </div>
+
+                  {(() => {
+                    const targetingSelf =
+                      step !== 'doctor' && nightTargets.includes(myPublic.id);
+                    const targetingAlly =
+                      isMafiaTeam(privateRole.role) &&
+                      nightTargets.some((tid) => myTeammateIds.has(tid));
+                    if (!targetingSelf && !targetingAlly) return null;
+                    return (
+                      <div
+                        className="surface-card brass-tint"
+                        style={{
+                          padding: '10px 12px',
+                          fontSize: 13,
+                          textAlign: 'center',
+                          color: 'var(--brass)',
+                        }}
+                      >
+                        {targetingSelf
+                          ? 'تنبيه تكتيكي: أنت تستهدف نفسك'
+                          : 'تنبيه تكتيكي: أنت تستهدف حليفك في المافيا'}
+                      </div>
+                    );
+                  })()}
 
                   <div className="screen-footer stack-xs">
                     <button
@@ -5386,6 +5471,26 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                         ? 'إطلاق الرصاصة الوحيدة'
                         : 'تأكيد الاختيار'}
                     </button>
+                    {step === 'mafia' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-full"
+                        disabled={nightSubmitting}
+                        onClick={() => {
+                          if (nightSubmitting) return;
+                          setNightSubmitting(true);
+                          setSubmittedNightStep(activeStepKey);
+                          sendAction({
+                            type: 'night_action',
+                            step: 'mafia',
+                            targets: [],
+                            skipKill: true,
+                          });
+                        }}
+                      >
+                        تخطي القتل الليلة (تمويه)
+                      </button>
+                    )}
                     {step === 'sniper' && (
                       <button
                         type="button"

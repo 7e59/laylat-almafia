@@ -72,6 +72,7 @@ export function createDefaultSettings(): GameSettings {
     showVotes: true,
     allowDoctorSelfSave: true,
     preventConsecutiveDoctorSave: true,
+    allowSelfAndAllyTargeting: true,
     tieVoteRule: 'no_elimination',
     discussionSeconds: APP_CONFIG.defaultDiscussionSeconds,
     nightMode: 'pass',
@@ -246,6 +247,10 @@ export function sanitizeSettings(raw: GameSettings): GameSettings {
     preventConsecutiveDoctorSave:
       raw.preventConsecutiveDoctorSave !== undefined
         ? Boolean(raw.preventConsecutiveDoctorSave)
+        : true,
+    allowSelfAndAllyTargeting:
+      raw.allowSelfAndAllyTargeting !== undefined
+        ? Boolean(raw.allowSelfAndAllyTargeting)
         : true,
     tieVoteRule: raw.tieVoteRule === 'runoff' ? 'runoff' : 'no_elimination',
     nightMode:
@@ -607,6 +612,8 @@ export function sanitizeNightActionTargets(params: {
   lastMutedTargetId: string | null;
   alivePlayerIds: Set<string>;
   mafiaPlayerIds?: Set<string>;
+  allowSelfAndAllyTargeting?: boolean;
+  spyChoice?: 'kill' | 'spy';
 }): string[] {
   const {
     step,
@@ -619,7 +626,17 @@ export function sanitizeNightActionTargets(params: {
     lastMutedTargetId,
     alivePlayerIds,
     mafiaPlayerIds,
+    allowSelfAndAllyTargeting = true,
+    spyChoice,
   } = params;
+
+  const canTargetSelfOrAlly =
+    allowSelfAndAllyTargeting &&
+    (step === 'mafia' ||
+      step === 'muter' ||
+      step === 'silencer' ||
+      step === 'serial_killer' ||
+      (step === 'spy' && spyChoice === 'kill'));
 
   const uniqueValid = Array.from(new Set(rawTargets)).filter((id) => {
     if (!alivePlayerIds.has(id)) return false;
@@ -628,14 +645,70 @@ export function sanitizeNightActionTargets(params: {
       if (preventConsecutiveDoctorSave && lastDoctorTargetId === id) return false;
       return true;
     }
-    if (id === actorId) return false;
-    if ((step === 'spy' || step === 'mafia') && mafiaPlayerIds?.has(id)) return false;
     if (step === 'muter' && lastMutedTargetId === id) return false;
+    if (canTargetSelfOrAlly) {
+      return true;
+    }
+    if (id === actorId) return false;
+    if (
+      (step === 'spy' || step === 'mafia' || step === 'muter' || step === 'silencer') &&
+      mafiaPlayerIds?.has(id)
+    ) {
+      return false;
+    }
     return true;
   });
 
   const limit = step === 'mafia' ? Math.max(1, maxKills) : 1;
   return uniqueValid.slice(0, limit);
+}
+
+/**
+ * Safe bot target selection helper: ensures AI/test bots NEVER randomly kill, mute,
+ * or silence themselves or their Mafia allies even when `allowSelfAndAllyTargeting` is enabled.
+ */
+export function chooseBotNightTargets(params: {
+  step: NightStepKey;
+  actorId: string;
+  alivePlayers: Pick<Player, 'id' | 'role'>[];
+  maxKills?: number;
+  lastDoctorTargetId?: string | null;
+  lastMutedTargetId?: string | null;
+  preventConsecutiveDoctorSave?: boolean;
+  rng?: () => number;
+}): string[] {
+  const {
+    step,
+    actorId,
+    alivePlayers,
+    maxKills = 1,
+    lastDoctorTargetId = null,
+    lastMutedTargetId = null,
+    preventConsecutiveDoctorSave = true,
+    rng = Math.random,
+  } = params;
+
+  const mafiaIds = new Set(
+    alivePlayers.filter((p) => isMafiaTeam(p.role)).map((p) => p.id)
+  );
+
+  const candidates = alivePlayers.filter((p) => {
+    if (step === 'doctor') {
+      if (preventConsecutiveDoctorSave && lastDoctorTargetId === p.id) return false;
+      return true;
+    }
+    if (p.id === actorId) return false;
+    if (step === 'muter' && lastMutedTargetId === p.id) return false;
+    if (step === 'mafia' || step === 'spy' || step === 'muter' || step === 'silencer') {
+      if (mafiaIds.has(p.id)) return false;
+    }
+    return true;
+  });
+
+  if (candidates.length === 0) return [];
+  const shuffled = shuffle(candidates, rng);
+  const count = step === 'mafia' ? Math.min(Math.max(1, maxKills), shuffled.length) : 1;
+  return shuffled.slice(0, count).map((p) => p.id);
 }
 
 /**
@@ -805,6 +878,8 @@ export function resolveNightPhase(
   const players = state.players.map((p) => ({ ...p }));
   const {
     mafiaTargets,
+    mafiaSkippedKill,
+    mafiaActorId,
     doctorTargetId,
     bodyguardTargetId,
     detectiveTargetId,
@@ -812,6 +887,7 @@ export function resolveNightPhase(
     spyTargetId,
     silencerTargetId,
     muterTargetId,
+    muterActorId,
     serialKillerTargetId,
     sniperTargetId,
   } = state.nightActions;
@@ -839,9 +915,17 @@ export function resolveNightPhase(
   }
 
   if (silencedPlayer) {
-    timelineEvents.push(
-      `عطّل المُعطّل قدرة ${silencedPlayer.name} (${ROLES[silencedPlayer.role].name})`
-    );
+    if (isMafiaTeam(silencedPlayer.role)) {
+      timelineEvents.push(
+        `تمويه تكتيكي! عطّل المُعطّل قدرة ${
+          silencedPlayer.role === 'silencer' ? 'نفسه' : `حليفه ${silencedPlayer.name}`
+        }`
+      );
+    } else {
+      timelineEvents.push(
+        `عطّل المُعطّل قدرة ${silencedPlayer.name} (${ROLES[silencedPlayer.role].name})`
+      );
+    }
   }
 
   // Log Detective investigation into Timeline
@@ -881,17 +965,22 @@ export function resolveNightPhase(
       : undefined;
 
   const isQuietNight = chaosEvent?.id === 'quiet_night';
+  const aliveMafiaAtNightStart = players.filter((p) => p.alive && isMafiaTeam(p.role));
 
   const attacks: { targetId: string; source: 'mafia' | 'serial_killer' }[] = [];
   if (!isQuietNight) {
-    const uniqueMafiaTargets = Array.from(new Set(mafiaTargets)).slice(
-      0,
-      state.settings.killsPerNight
-    );
-    for (const tid of uniqueMafiaTargets) {
-      attacks.push({ targetId: tid, source: 'mafia' });
+    if (mafiaSkippedKill && mafiaTargets.length === 0) {
+      timelineEvents.push('اختارت المافيا الصمت وتخطي القتل هذه الليلة لخلط الأوراق');
+    } else {
+      const uniqueMafiaTargets = Array.from(new Set(mafiaTargets)).slice(
+        0,
+        state.settings.killsPerNight
+      );
+      for (const tid of uniqueMafiaTargets) {
+        attacks.push({ targetId: tid, source: 'mafia' });
+      }
     }
-    if (effectiveSKTarget && !uniqueMafiaTargets.includes(effectiveSKTarget)) {
+    if (effectiveSKTarget && !mafiaTargets.includes(effectiveSKTarget)) {
       attacks.push({ targetId: effectiveSKTarget, source: 'serial_killer' });
     }
   }
@@ -908,6 +997,20 @@ export function resolveNightPhase(
   for (const atk of attacks) {
     const target = players.find((p) => p.id === atk.targetId && p.alive);
     if (!target) continue;
+
+    const isMafiaFriendlyFire = atk.source === 'mafia' && isMafiaTeam(target.role);
+    const isSelfSacrifice =
+      isMafiaFriendlyFire &&
+      (mafiaActorId === target.id ||
+        (aliveMafiaAtNightStart.length === 1 && aliveMafiaAtNightStart[0].id === target.id));
+
+    if (isMafiaFriendlyFire) {
+      timelineEvents.push(
+        isSelfSacrifice
+          ? `ضحّى ${target.name} بنفسه في حركة تمويه جريئة`
+          : `تضحية ماكرة! استهدفت المافيا حليفها ${target.name} لإبعاد الشبهات`
+      );
+    }
 
     if (effectiveDoctorTarget === target.id) {
       savedCount++;
@@ -1033,7 +1136,20 @@ export function resolveNightPhase(
     summaryLines.push(
       `تم إخراس ${mutedPlayer.name} — يُمنع من الكلام طوال هذا النهار`
     );
-    timelineEvents.push(`أخرس المُخرِس ${mutedPlayer.name} طوال النهار`);
+    const muterPlayer =
+      (muterActorId ? players.find((p) => p.id === muterActorId) : undefined) ??
+      players.find((p) => p.role === 'muter');
+    if (muterPlayer && mutedPlayer.id === muterPlayer.id) {
+      timelineEvents.push(
+        `تمويه ذكي! أخرس المُخرِس ${muterPlayer.name} نفسه ليتظاهر بالبراءة`
+      );
+    } else if (isMafiaTeam(mutedPlayer.role)) {
+      timelineEvents.push(
+        `تمويه ذكي! أخرس المُخرِس ${muterPlayer?.name ?? ''} حليفه ${mutedPlayer.name} ليتظاهر بالبراءة`
+      );
+    } else {
+      timelineEvents.push(`أخرس المُخرِس ${mutedPlayer.name} طوال النهار`);
+    }
   }
 
   const outcome: NightOutcome = {

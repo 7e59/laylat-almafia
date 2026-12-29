@@ -433,17 +433,30 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
       );
     }
 
+    const allowTacticalSelfAlly = settings.allowSelfAndAllyTargeting !== false;
     const stepCandidates =
-      step.id === 'mafia' || step.id === 'spy'
+      step.id === 'mafia'
+        ? allowTacticalSelfAlly
+          ? alivePlayers
+          : nonMafiaAlive
+        : step.id === 'spy'
         ? nonMafiaAlive
         : step.id === 'detective'
         ? alivePlayers.filter((p) => p.role !== 'detective')
         : step.id === 'muter'
-        ? alivePlayers.filter((p) => p.role !== 'muter')
+        ? allowTacticalSelfAlly
+          ? alivePlayers
+          : nonMafiaAlive
+        : step.id === 'silencer'
+        ? allowTacticalSelfAlly
+          ? alivePlayers
+          : nonMafiaAlive
         : step.id === 'bodyguard'
         ? alivePlayers.filter((p) => p.role !== 'bodyguard')
         : step.id === 'serial_killer'
-        ? alivePlayers.filter((p) => p.role !== 'serial_killer')
+        ? allowTacticalSelfAlly
+          ? alivePlayers
+          : alivePlayers.filter((p) => p.role !== 'serial_killer')
         : step.id === 'sniper'
         ? alivePlayers.filter((p) => p.role !== 'sniper')
         : step.id === 'gambler'
@@ -521,7 +534,7 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
     const canAdvance =
       step.optional ||
       (step.id === 'mafia'
-        ? modActions.mafiaTargets.length > 0
+        ? modActions.mafiaTargets.length > 0 || Boolean(modActions.mafiaSkippedKill)
         : isInspectStep
         ? modInspectLocked
         : Boolean(currentSingleSelection));
@@ -605,6 +618,9 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                 step.id === 'muter' && lastMutedTargetId === p.id;
               const inspectLockedRow = isInspectStep && modInspectLocked;
               const blocked = doctorBlocked || muterBlocked || inspectLockedRow || advancingModStep;
+              const isMafiaStepRow =
+                (step.id === 'mafia' || step.id === 'muter' || step.id === 'silencer') &&
+                isMafiaTeam(p.role);
               return (
                 <button
                   key={p.id}
@@ -612,15 +628,25 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                   disabled={blocked}
                   className={`player-row selectable ${isSelected ? 'selected' : ''}`}
                   style={blocked ? { opacity: 0.45 } : undefined}
-                  onClick={() =>
-                    step.id === 'mafia'
-                      ? toggleModMafiaTarget(p.id)
-                      : handleSelectSingleMod(p.id)
-                  }
+                  onClick={() => {
+                    if (step.id === 'mafia') {
+                      setModActions((prev) => ({ ...prev, mafiaSkippedKill: false }));
+                      toggleModMafiaTarget(p.id);
+                    } else {
+                      handleSelectSingleMod(p.id);
+                    }
+                  }}
                 >
-                  <span className="player-name">
-                    <bdi>{p.name}</bdi>
-                  </span>
+                  <div className="row-center" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <span className="player-name">
+                      <bdi>{p.name}</bdi>
+                    </span>
+                    {isMafiaStepRow && (
+                      <span className="team-tag mafia" style={{ fontSize: 11, padding: '2px 7px' }}>
+                        فريق المافيا
+                      </span>
+                    )}
+                  </div>
                   {doctorBlocked ? (
                     <span className="text-muted">غير متاح</span>
                   ) : muterBlocked ? (
@@ -633,7 +659,31 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
             })}
           </div>
 
-          <div className="screen-footer">
+          <div className="screen-footer stack-xs">
+            {step.id === 'mafia' && !modActions.mafiaSkippedKill && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                disabled={advancingModStep}
+                onClick={() =>
+                  setModActions((prev) => ({
+                    ...prev,
+                    mafiaTargets: [],
+                    mafiaSkippedKill: true,
+                  }))
+                }
+              >
+                تخطي القتل الليلة (تمويه)
+              </button>
+            )}
+            {step.id === 'mafia' && modActions.mafiaSkippedKill && (
+              <div
+                className="surface-card brass-tint"
+                style={{ padding: '10px 12px', fontSize: 13, textAlign: 'center', color: 'var(--brass)' }}
+              >
+                تم اختيار تخطي القتل هذه الليلة للتمويه — اضغط للمتابعة
+              </div>
+            )}
             {isInspectStep && !modInspectLocked && (
               <button
                 type="button"
@@ -1005,8 +1055,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                 </div>
 
                 <div className="stack-xs">
-                  {nonMafiaAlive.map((p) => {
+                  {(settings.allowSelfAndAllyTargeting !== false ? alivePlayers : nonMafiaAlive).map((p) => {
                     const active = selectedTargets.includes(p.id);
+                    const isSelf = p.id === currentPlayer.id;
+                    const isAlly = !isSelf && isMafiaTeam(p.role);
                     return (
                       <button
                         key={p.id}
@@ -1014,25 +1066,69 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                         className={`player-row selectable ${active ? 'selected' : ''}`}
                         onClick={() => toggleMafiaTarget(p.id)}
                       >
-                        <span className="player-name">
-                          <bdi>{p.name}</bdi>
-                        </span>
+                        <div className="row-center" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          <span className="player-name">
+                            <bdi>{p.name}</bdi>
+                          </span>
+                          {isSelf && (
+                            <span className="text-muted" style={{ fontSize: 11, fontWeight: 600 }}>
+                              (أنت)
+                            </span>
+                          )}
+                          {isAlly && (
+                            <span className="team-tag mafia" style={{ fontSize: 11, padding: '2px 7px' }}>
+                              حليف مافيا
+                            </span>
+                          )}
+                        </div>
                         {active && <CheckIcon size={18} />}
                       </button>
                     );
                   })}
                 </div>
 
-                <div className="screen-footer">
+                {(selectedTargets.includes(currentPlayer.id) ||
+                  selectedTargets.some((tid) => {
+                    const tp = players.find((x) => x.id === tid);
+                    return tp && tp.id !== currentPlayer.id && isMafiaTeam(tp.role);
+                  })) && (
+                  <div
+                    className="surface-card brass-tint"
+                    style={{ padding: '10px 12px', fontSize: 13, textAlign: 'center', color: 'var(--brass)' }}
+                  >
+                    {selectedTargets.includes(currentPlayer.id)
+                      ? 'تنبيه تكتيكي: أنت تستهدف نفسك'
+                      : 'تنبيه تكتيكي: أنت تستهدف حليفك في المافيا'}
+                  </div>
+                )}
+
+                <div className="screen-footer stack-xs">
                   <button
                     type="button"
                     className="btn btn-primary btn-full"
                     disabled={selectedTargets.length === 0}
                     onClick={() =>
-                      finishTurn({ mafiaTargets: selectedTargets })
+                      finishTurn({
+                        mafiaTargets: selectedTargets,
+                        mafiaSkippedKill: false,
+                        mafiaActorId: currentPlayer.id,
+                      })
                     }
                   >
                     تأكيد الاختيار وتمرير الجهاز
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-full"
+                    onClick={() =>
+                      finishTurn({
+                        mafiaTargets: [],
+                        mafiaSkippedKill: true,
+                        mafiaActorId: currentPlayer.id,
+                      })
+                    }
+                  >
+                    تخطي القتل الليلة (تمويه)
                   </button>
                 </div>
               </>
@@ -1300,8 +1396,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                 </div>
 
                 <div className="stack-xs">
-                  {nonMafiaAlive.map((p) => {
+                  {(settings.allowSelfAndAllyTargeting !== false ? alivePlayers : nonMafiaAlive).map((p) => {
                     const blocked = lastMutedTargetId === p.id;
+                    const isSelf = p.id === currentPlayer.id;
+                    const isAlly = !isSelf && isMafiaTeam(p.role);
                     return (
                       <button
                         key={p.id}
@@ -1313,9 +1411,21 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                         style={blocked ? { opacity: 0.45 } : undefined}
                         onClick={() => setSingleTarget(p.id)}
                       >
-                        <span className="player-name">
-                          <bdi>{p.name}</bdi>
-                        </span>
+                        <div className="row-center" style={{ gap: 6, flexWrap: 'wrap' }}>
+                          <span className="player-name">
+                            <bdi>{p.name}</bdi>
+                          </span>
+                          {isSelf && (
+                            <span className="text-muted" style={{ fontSize: 11, fontWeight: 600 }}>
+                              (أنت)
+                            </span>
+                          )}
+                          {isAlly && (
+                            <span className="team-tag mafia" style={{ fontSize: 11, padding: '2px 7px' }}>
+                              حليف مافيا
+                            </span>
+                          )}
+                        </div>
                         {blocked ? (
                           <span className="text-muted">أُخرِس الليلة الماضية</span>
                         ) : (
@@ -1326,6 +1436,19 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                   })}
                 </div>
 
+                {singleTarget &&
+                  (singleTarget === currentPlayer.id ||
+                    isMafiaTeam(players.find((x) => x.id === singleTarget)?.role ?? 'citizen')) && (
+                    <div
+                      className="surface-card brass-tint"
+                      style={{ padding: '10px 12px', fontSize: 13, textAlign: 'center', color: 'var(--brass)' }}
+                    >
+                      {singleTarget === currentPlayer.id
+                        ? 'تنبيه تكتيكي: أنت تستهدف نفسك'
+                        : 'تنبيه تكتيكي: أنت تستهدف حليفك في المافيا'}
+                    </div>
+                  )}
+
                 <div className="screen-footer">
                   <button
                     type="button"
@@ -1334,7 +1457,10 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                     onClick={() =>
                       finishTurn({
                         muterTargetId: singleTarget ?? undefined,
-                        ...(nightActions.mafiaTargets.length === 0 && singleTarget
+                        muterActorId: currentPlayer.id,
+                        ...(nightActions.mafiaTargets.length === 0 &&
+                        !nightActions.mafiaSkippedKill &&
+                        singleTarget
                           ? { mafiaTargets: [singleTarget] }
                           : {}),
                       })

@@ -223,6 +223,7 @@ export type ClientToHostMsg =
       step: NightRoleStepId;
       targets: string[];
       spyChoice?: SpyNightChoice;
+      skipKill?: boolean;
     }
   | { type: 'cast_vote'; targetId: string | null }
   | { type: 'hunter_shoot'; targetId: string }

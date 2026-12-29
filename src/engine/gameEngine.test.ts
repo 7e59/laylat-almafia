@@ -29,6 +29,7 @@ import {
   buildRoleDeck,
   canPlayerPerformNightStep,
   checkTeamWinner,
+  chooseBotNightTargets,
   computeAutoBalancedSettings,
   createDefaultSettings,
   createInitialGameState,
@@ -337,7 +338,7 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(sanitized).toEqual(['p2']);
     expect(sanitized).toHaveLength(1);
 
-    // Blocks self-mute and consecutive mute of the same target
+    // Blocks self-mute (when allowSelfAndAllyTargeting is false) and consecutive mute of the same target
     const blockedConsecutive = sanitizeNightActionTargets({
       step: 'muter',
       rawTargets: ['p1', 'p2'],
@@ -348,6 +349,7 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       preventConsecutiveDoctorSave: true,
       lastMutedTargetId: 'p2',
       alivePlayerIds: aliveIds,
+      allowSelfAndAllyTargeting: false,
     });
     expect(blockedConsecutive).toEqual([]);
   });
@@ -520,7 +522,7 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       })
     ).toEqual(['mafia1']);
 
-    // Muter cannot target self
+    // Muter cannot target self when allowSelfAndAllyTargeting is disabled
     expect(
       sanitizeNightActionTargets({
         step: 'muter',
@@ -533,6 +535,7 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
         lastMutedTargetId: null,
         alivePlayerIds: aliveIds,
         mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: false,
       })
     ).toEqual(['cit1']);
 
@@ -1997,5 +2000,273 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     }
     // Verify Sniper wake script uses grammatically correct "هذه الليلة"
     expect(NARRATOR_MANIFEST.sniper_wake.scriptTashkeel).toContain('اللَّيْلَة');
+  });
+
+  it('الخداع التكتيكي الليلي (v3.0.5): استهداف النفس والحلفاء للمافيا والمُخرِس، تخطي القتل، حماية البوتات، والألقاب الجديدة', async () => {
+    const { ROLES } = await import('./roles');
+    const { buildPublicTvState, canPlayerSendChat } = await import('../services/roomComms');
+    const { buildDawnNewspaperHeadline } = await import('../utils/dawnNewspaper');
+
+    // 1. Verify citizen vs lovers ("العفوين") naming rule
+    expect(ROLES.citizen.name).toBe('مواطن');
+    expect(ROLES.citizen.teamLabel).toBe('فريق المواطنين');
+    expect(ROLES.lovers.name).toBe('العفوين');
+    expect(ROLES.sniper.fullDesc).toContain('المواطنين');
+    expect(ROLES.sniper.fullDesc).not.toContain('العفوين');
+
+    const aliveIds = new Set(['m1', 'm2', 'mu1', 'doc', 'cit1', 'cit2']);
+    const mafiaIds = new Set(['m1', 'm2', 'mu1']);
+
+    // 2. Mafia & Spy(kill) & Muter can target self/ally when enabled, blocked when disabled
+    expect(
+      sanitizeNightActionTargets({
+        step: 'mafia',
+        rawTargets: ['m2'],
+        actorId: 'm1',
+        maxKills: 1,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: true,
+      })
+    ).toEqual(['m2']);
+
+    expect(
+      sanitizeNightActionTargets({
+        step: 'mafia',
+        rawTargets: ['m2'],
+        actorId: 'm1',
+        maxKills: 1,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: false,
+      })
+    ).toEqual([]);
+
+    expect(
+      sanitizeNightActionTargets({
+        step: 'spy',
+        rawTargets: ['m1'],
+        actorId: 'm2',
+        maxKills: 1,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: true,
+        spyChoice: 'kill',
+      })
+    ).toEqual(['m1']);
+
+    // Muter can mute self (unless muted last night)
+    expect(
+      sanitizeNightActionTargets({
+        step: 'muter',
+        rawTargets: ['mu1'],
+        actorId: 'mu1',
+        maxKills: 1,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: null,
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: true,
+      })
+    ).toEqual(['mu1']);
+    expect(
+      sanitizeNightActionTargets({
+        step: 'muter',
+        rawTargets: ['mu1'],
+        actorId: 'mu1',
+        maxKills: 1,
+        allowDoctorSelfSave: true,
+        lastDoctorTargetId: null,
+        preventConsecutiveDoctorSave: true,
+        lastMutedTargetId: 'mu1',
+        alivePlayerIds: aliveIds,
+        mafiaPlayerIds: mafiaIds,
+        allowSelfAndAllyTargeting: true,
+      })
+    ).toEqual([]);
+
+    // 3. Doctor saves a Mafia member targeted by their own Mafia team -> survives + failed assassination headline
+    const savedAllyState: GameState = {
+      ...createInitialGameState(),
+      players: [
+        makePlayer('m1', 'خالد', 'mafia', 1),
+        makePlayer('m2', 'طارق', 'mafia', 2),
+        makePlayer('doc', 'نورة', 'doctor', 3),
+        makePlayer('c1', 'سارة', 'citizen', 4),
+        makePlayer('c2', 'عمر', 'citizen', 5),
+      ],
+      nightActions: {
+        mafiaTargets: ['m2'],
+        mafiaActorId: 'm1',
+        doctorTargetId: 'm2',
+      },
+    };
+    const savedAllyRes = resolveNightPhase(savedAllyState, null);
+    expect(savedAllyRes.outcome.killedPlayerIds).toEqual([]);
+    expect(savedAllyRes.outcome.savedCount).toBe(1);
+    expect(savedAllyRes.players.find((p) => p.id === 'm2')?.alive).toBe(true);
+    expect(
+      savedAllyRes.outcome.timelineEvents.some((e) => e.includes('تضحية ماكرة!'))
+    ).toBe(true);
+    expect(buildDawnNewspaperHeadline(savedAllyRes.outcome).headline).toContain('اغتيال فاشلة');
+
+    // 4. Last surviving Mafia member kills themselves at night -> Citizens win cleanly immediately
+    const lastMafiaSuicideState: GameState = {
+      ...createInitialGameState(),
+      players: [
+        makePlayer('m1', 'خالد', 'mafia', 1),
+        makePlayer('doc', 'نورة', 'doctor', 2),
+        makePlayer('c1', 'سارة', 'citizen', 3),
+        makePlayer('c2', 'عمر', 'citizen', 4),
+      ],
+      nightActions: {
+        mafiaTargets: ['m1'],
+        mafiaActorId: 'm1',
+        doctorTargetId: 'c1',
+      },
+    };
+    const suicideRes = resolveNightPhase(lastMafiaSuicideState, null);
+    expect(suicideRes.outcome.killedPlayerIds).toEqual(['m1']);
+    expect(suicideRes.winner?.type).toBe('citizens');
+    expect(
+      suicideRes.outcome.timelineEvents.some((e) => e.includes('حركة تمويه جريئة'))
+    ).toBe(true);
+
+    // 5. Muter mutes self -> blocked from public day chat + earns "أستاذ التمويه" when Mafia wins
+    const selfMuteState: GameState = {
+      ...createInitialGameState(),
+      players: [
+        makePlayer('mu1', 'فهد', 'muter', 1),
+        makePlayer('m1', 'خالد', 'mafia', 2),
+        makePlayer('c1', 'سارة', 'citizen', 3),
+        makePlayer('c2', 'عمر', 'citizen', 4),
+        makePlayer('c3', 'دانه', 'citizen', 5),
+      ],
+      nightActions: {
+        mafiaTargets: [],
+        mafiaSkippedKill: true,
+        mafiaActorId: 'm1',
+        muterTargetId: 'mu1',
+        muterActorId: 'mu1',
+      },
+    };
+    const selfMuteRes = resolveNightPhase(selfMuteState, null);
+    expect(selfMuteRes.outcome.mutedPlayerId).toBe('mu1');
+    expect(selfMuteRes.outcome.killedPlayerIds).toEqual([]);
+    expect(
+      selfMuteRes.outcome.timelineEvents.some((e) => e.includes('تمويه ذكي! أخرس المُخرِس فهد نفسه'))
+    ).toBe(true);
+    expect(
+      selfMuteRes.outcome.timelineEvents.some((e) => e.includes('اختارت المافيا الصمت وتخطي القتل'))
+    ).toBe(true);
+    // Dawn newspaper headline is mysterious without leaking Skip Kill
+    expect(buildDawnNewspaperHeadline(selfMuteRes.outcome).headline).toContain('ليلة هادئة بشكل مريب');
+    // Self-muted Muter cannot write in public day chat
+    expect(
+      canPlayerSendChat('public', {
+        playMode: 'remote',
+        stage: 'discussion',
+        activeNightStep: null,
+        player: selfMuteRes.players.find((p) => p.id === 'mu1'),
+        mutedPlayerIdToday: selfMuteRes.outcome.mutedPlayerId ?? null,
+        defenseTimer: null,
+      }).allowed
+    ).toBe(false);
+
+    // Skip kill timeline NEVER leaks to PUBLIC_TV_STATE before gameover
+    const tvDawn = buildPublicTvState({
+      snapshot: {
+        roomCode: '9090',
+        playMode: 'remote',
+        nightStepTimeoutSec: 30,
+        nightStepEndsAt: null,
+        stage: 'night_result',
+        round: 1,
+        settings: createDefaultSettings(),
+        players: selfMuteRes.players.map((p, i) => ({
+          id: p.id,
+          seatNumber: i + 1,
+          name: p.name,
+          alive: p.alive,
+          isHost: i === 0,
+          connected: true,
+        })),
+        activeNightStep: null,
+        narratorCaption: '',
+        discussionEndsAt: null,
+        defenseTimer: null,
+        activeChaosEvent: null,
+        lastDoctorTargetId: null,
+        lastMutedTargetId: 'mu1',
+        mutedPlayerIdToday: 'mu1',
+        runoffCandidateIds: null,
+        lastNightOutcome: selfMuteRes.outcome,
+        lastVoteOutcome: null,
+        pendingHunterId: null,
+        votedPlayerIds: [],
+        readyPlayerIds: [],
+        history: [{ round: 1, events: selfMuteRes.outcome.timelineEvents }],
+        winner: null,
+      },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=9090',
+    });
+    expect(tvDawn.gameTimeline).toBeUndefined();
+    expect(tvDawn.players.find((p) => p.id === 'mu1')?.isSilenced).toBe(true);
+
+    // Awards: "أستاذ التمويه" & "التضحية الباردة"
+    const awards = computeRoundAwards(
+      selfMuteRes.players,
+      { type: 'mafia', title: 'فاز فريق المافيا', reason: '', winnerPlayerIds: ['mu1', 'm1'] },
+      [
+        {
+          round: 1,
+          events: [
+            ...selfMuteRes.outcome.timelineEvents,
+            ...savedAllyRes.outcome.timelineEvents,
+          ],
+        },
+      ]
+    );
+    expect(awards.some((a) => a.title === 'أستاذ التمويه' && a.playerName === 'فهد')).toBe(true);
+    expect(awards.some((a) => a.title === 'التضحية الباردة')).toBe(true);
+
+    // 6. Bot protection: bots NEVER target self or Mafia allies
+    const botRoster = [
+      makePlayer('m1', 'بوت مافيا 1', 'mafia', 1),
+      makePlayer('m2', 'بوت مافيا 2', 'muter', 2),
+      makePlayer('c1', 'سارة', 'citizen', 3),
+      makePlayer('c2', 'عمر', 'doctor', 4),
+    ];
+    for (let trial = 0; trial < 20; trial++) {
+      const mafiaPick = chooseBotNightTargets({
+        step: 'mafia',
+        actorId: 'm1',
+        alivePlayers: botRoster,
+      });
+      expect(mafiaPick).toHaveLength(1);
+      expect(['m1', 'm2']).not.toContain(mafiaPick[0]);
+
+      const muterPick = chooseBotNightTargets({
+        step: 'muter',
+        actorId: 'm2',
+        alivePlayers: botRoster,
+      });
+      expect(muterPick).toHaveLength(1);
+      expect(['m1', 'm2']).not.toContain(muterPick[0]);
+    }
   });
 });

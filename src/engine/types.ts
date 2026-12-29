@@ -59,6 +59,7 @@ export interface GameSettings {
   showVotes: boolean;
   allowDoctorSelfSave: boolean;
   preventConsecutiveDoctorSave: boolean;
+  allowSelfAndAllyTargeting?: boolean;
   tieVoteRule: TieVoteRule;
   discussionSeconds: number; // 0 = without timer
   nightMode: NightMode;
@@ -100,10 +101,13 @@ export type SpyNightChoice = 'kill' | 'spy';
 
 export interface NightActionState {
   mafiaTargets: string[];
+  mafiaSkippedKill?: boolean;
+  mafiaActorId?: string;
   spyChoice?: SpyNightChoice;
   spyTargetId?: string;
   silencerTargetId?: string;
   muterTargetId?: string;
+  muterActorId?: string;
   serialKillerTargetId?: string;
   sniperTargetId?: string;
   doctorTargetId?: string;

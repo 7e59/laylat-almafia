@@ -46,8 +46,8 @@ export function buildDawnNewspaperHeadline(
       headline:
         outcome.chaosEvent?.id === 'quiet_night'
           ? 'هدنة غامضة تُخيّم على المدينة'
-          : 'أشرقت الشمس بسلام دون ضحايا',
-      subheadline: 'مرّت الليلة بهدوء مريب ولم يُسجَّل أي إقصاء',
+          : 'ليلة هادئة بشكل مريب... لم يسقط أحد تحت جنح الظلام!',
+      subheadline: 'مرّت الليلة دون أي إقصاء — هل هي حماية الطبيب أم خطة تمويه؟',
       tone: 'peace',
     };
   }
