@@ -2853,8 +2853,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   <div className="row-between" style={{ gap: 8 }}>
                     <button
                       type="button"
-                      className="btn btn-primary"
-                      style={{ flex: 1 }}
+                      className="btn btn-secondary"
+                      style={{
+                        flex: 1,
+                        borderColor: 'var(--brass-border)',
+                        color: 'var(--brass)',
+                        background: 'rgba(202, 162, 74, 0.12)',
+                        fontWeight: 600,
+                      }}
                       disabled={connecting}
                       onClick={() => {
                         setEntryMode('host');

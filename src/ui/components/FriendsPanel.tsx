@@ -190,26 +190,40 @@ export const FriendsPanel: React.FC<FriendsPanelProps> = ({
                 <CheckIcon size={14} />
                 <span>الإشعارات داخل التطبيق مفعّلة</span>
               </span>
+            ) : pushState === 'granted' ? (
+              <span
+                className="row-center"
+                style={{
+                  gap: 5,
+                  minHeight: 34,
+                  paddingInline: 11,
+                  borderRadius: 8,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: '#34d399',
+                  background: 'rgba(16, 185, 129, 0.10)',
+                  border: '1px solid rgba(16, 185, 129, 0.25)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <CheckIcon size={14} />
+                <span>الإشعارات مفعّلة</span>
+              </span>
             ) : (
               <button
                 type="button"
-                className={`btn ${pushState === 'granted' ? 'btn-ghost' : 'btn-secondary'}`}
+                className="btn btn-secondary"
                 style={{
                   minHeight: 34,
                   paddingInline: 12,
                   fontSize: 12.5,
-                  borderColor:
-                    pushState === 'granted' ? 'var(--border-subtle)' : 'var(--brass-border)',
-                  color: pushState === 'granted' ? 'var(--text-muted)' : 'var(--brass)',
+                  borderColor: 'var(--brass-border)',
+                  color: 'var(--brass)',
                 }}
-                disabled={enablingPush || pushState === 'granted'}
+                disabled={enablingPush}
                 onClick={handleEnablePush}
               >
-                {enablingPush
-                  ? 'جاري التفعيل…'
-                  : pushState === 'granted'
-                  ? 'الإشعارات مفعّلة'
-                  : 'تفعيل الإشعارات'}
+                {enablingPush ? 'جاري التفعيل…' : 'تفعيل الإشعارات'}
               </button>
             )}
           </div>

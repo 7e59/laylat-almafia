@@ -47,17 +47,46 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Restore Android Release Keystore (if secret configured)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > android/app/laylat-almafia-release.jks
+            cat <<EOF > android/keystore.properties
+          storeFile=laylat-almafia-release.jks
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+            echo "Restored Android Release Keystore for signed build"
+          fi
+
+      - name: Build Signed Release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          if [ -f keystore.properties ]; then
+            ./gradlew assembleRelease
+            APK_PATH="app/build/outputs/apk/release/app-release.apk"
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --verbose "$APK_PATH"
+            fi
+            echo "APK_PATH=android/$APK_PATH" >> "$GITHUB_ENV"
+          else
+            ./gradlew assembleDebug
+            echo "APK_PATH=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: laylat-almafia-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: laylat-almafia-release-apk
+          path: ${{ env.APK_PATH }}
 
       - name: Publish Release APK on tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -65,6 +94,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "laylat-almafia-${TAG}.apk"
-          gh release create "${TAG}" "laylat-almafia-${TAG}.apk" --title "ليلة المافيا ${TAG}" --generate-notes || \
-          gh release upload "${TAG}" "laylat-almafia-${TAG}.apk" --clobber
+          OUT_NAME="Laylat-AlMafia-${TAG}.apk"
+          cp "${APK_PATH}" "${OUT_NAME}"
+          gh release create "${TAG}" "${OUT_NAME}" --title "ليلة المافيا ${TAG}" --generate-notes || \
+          gh release upload "${TAG}" "${OUT_NAME}" --clobber
