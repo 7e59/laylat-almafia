@@ -1,6 +1,39 @@
 import { computeRoundAwards } from '../engine/awards';
 import { isMafiaTeam, ROLES } from '../engine/roles';
+import { isPlaceholderDisplayName } from './socialClient';
 import { buildDawnNewspaperHeadline } from '../utils/dawnNewspaper';
+
+/**
+ * Authoritative host-badge check: strictly matches `snapshot.hostId` when present
+ * (never relies on local `isHost` session state or array index 0).
+ */
+export function isPlayerRoomHost(
+  player: { id: string; isHost?: boolean },
+  hostId?: string | null
+): boolean {
+  if (hostId) return player.id === hostId;
+  return Boolean(player.isHost);
+}
+
+/**
+ * Resolves the best real display name for the Host across local input, saved storage,
+ * and Supabase profile — never letting generic placeholders ("المضيف" / "لاعب") override a real name.
+ */
+export function resolveRoomHostName(params: {
+  inputName?: string | null;
+  savedName?: string | null;
+  profileName?: string | null;
+  fallback?: string;
+}): string {
+  const candidates = [params.inputName, params.savedName, params.profileName];
+  for (const raw of candidates) {
+    const clean = (raw ?? '').trim().slice(0, 24);
+    if (clean && !isPlaceholderDisplayName(clean)) {
+      return clean;
+    }
+  }
+  return params.fallback ?? 'صديقك';
+}
 import type {
   ChaosEvent,
   DayVoteOutcome,
@@ -261,6 +294,7 @@ export function buildPublicTvState(params: {
       seatNumber: p.seatNumber,
       name: p.name,
       avatarId: p.avatarId,
+      isHost: isPlayerRoomHost(p, snapshot.hostId),
       isAlive: p.alive,
       isSilenced: p.alive && snapshot.mutedPlayerIdToday === p.id,
       isConnected: p.connected,
@@ -331,6 +365,7 @@ export function buildPublicTvState(params: {
 
   return {
     roomCode: snapshot.roomCode,
+    hostId: snapshot.hostId ?? snapshot.players.find((p) => p.isHost)?.id,
     joinUrl,
     playMode: snapshot.playMode,
     stage: tvStage,

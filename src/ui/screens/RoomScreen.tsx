@@ -116,7 +116,9 @@ import {
   checkChatRateLimit,
   clearHostRoomSnapshot,
   getAuthorizedChatRecipientIds,
+  isPlayerRoomHost,
   loadHostRoomSnapshot,
+  resolveRoomHostName,
   saveHostRoomSnapshot,
   SequentialTvAudioQueue,
   shouldBroadcastNarratorAudio,
@@ -702,6 +704,28 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     };
   }, []);
 
+  // If Host's real name resolves after opening the room (e.g. from Supabase profile or editing),
+  // immediately replace any placeholder host name ("المضيف"/"لاعب") and broadcast to all guests & TVs
+  useEffect(() => {
+    if (entryMode !== 'host') return;
+    const hs = hostStateRef.current;
+    const hostPeer = hs.peers.find((p) => p.peerId === 'HOST');
+    if (!hostPeer) return;
+    const realName = resolveRoomHostName({
+      inputName: myName,
+      savedName: loadSavedDisplayName(),
+      profileName: socialProfile?.display_name,
+      fallback: '',
+    });
+    if (!realName || hostPeer.name === realName) return;
+    if (isPlaceholderDisplayName(hostPeer.name) || hs.stage === 'lobby') {
+      hostPeer.name = realName;
+      const hostPlayer = hs.players.find((p) => p.id === hostPeer.playerId);
+      if (hostPlayer) hostPlayer.name = realName;
+      broadcastState();
+    }
+  }, [entryMode, myName, socialProfile?.display_name]);
+
   // Auto-record recent peers when a match starts or finishes
   useEffect(() => {
     if (!socialProfile || !snapshot) return;
@@ -899,6 +923,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const buildSnapshot = (): RoomPublicSnapshot => {
     const hs = hostStateRef.current;
     const isGameOver = hs.stage === 'game_over';
+    const hostPlayerId = hs.peers.find((p) => p.peerId === 'HOST')?.playerId;
     const publicPlayers: PublicPlayerView[] =
       hs.stage === 'lobby'
         ? hs.peers.map((p, idx) => ({
@@ -955,6 +980,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
 
     return {
       roomCode: hs.roomCode,
+      hostId: hostPlayerId,
       playMode: hs.playMode,
       nightStepTimeoutSec: hs.nightStepTimeoutSec,
       nightStepEndsAt: hs.nightStepEndsAt,
@@ -1873,7 +1899,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   ) => {
     unlockNarratorAudio();
     destroyActiveControllers();
-    const cleanName = myName.trim() || 'المضيف';
+    const cleanName = resolveRoomHostName({
+      inputName: myName,
+      savedName: loadSavedDisplayName(),
+      profileName: socialProfileRef.current?.display_name,
+      fallback: 'لاعب 1',
+    });
+    if (!isPlaceholderDisplayName(cleanName) && !myName.trim()) {
+      setMyName(cleanName);
+    }
     setErrorMsg(null);
     setConnecting(!takeoverSnapshot && !restoredHost);
 
@@ -1928,6 +1962,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           hs.mafiaDrafts = {};
 
           const hostPeer = hs.peers.find((p) => p.peerId === 'HOST');
+          if (hostPeer && isPlaceholderDisplayName(hostPeer.name) && !isPlaceholderDisplayName(cleanName)) {
+            hostPeer.name = cleanName;
+            const hp = hs.players.find((p) => p.id === hostPeer.playerId);
+            if (hp) hp.name = cleanName;
+          }
           const hostPlayerId = hostPeer?.playerId ?? 'p_1';
           setMyPlayerId(hostPlayerId);
           setPublicChat([...hs.publicChat]);
@@ -4028,7 +4067,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             open={inviteModalOpen}
             onClose={() => setInviteModalOpen(false)}
             roomCode={snapshot.roomCode}
-            senderName={myName.trim() || socialProfile?.display_name || 'المضيف'}
+            senderName={resolveRoomHostName({
+              inputName: myName,
+              savedName: loadSavedDisplayName(),
+              profileName: socialProfile?.display_name,
+              fallback: 'صديقك',
+            })}
             publicWebUrl={PUBLIC_WEB_URL}
             profile={socialProfile}
             friends={friends}
@@ -4726,7 +4770,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               <h2 className="section-label">اللاعبون المنضمون</h2>
               <span className="text-muted tabular">{snapshot.players.length} لاعبين</span>
             </div>
-            {snapshot.players.map((p) => (
+            {snapshot.players.map((p) => {
+              const playerIsHost = isPlayerRoomHost(p, snapshot.hostId);
+              return (
               <div key={p.id} className="player-row">
                 <div className="player-row-start">
                   <span className="noir-avatar-chip" style={{ width: 34, height: 34 }}>
@@ -4737,7 +4783,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                     {p.id === myPlayerId ? ' (أنت)' : ''}
                   </span>
                 </div>
-                {p.isHost ? (
+                {playerIsHost ? (
                   <span className="team-tag neutral">المضيف</span>
                 ) : (
                   <div className="row-center" style={{ gap: 6 }}>
@@ -4763,7 +4809,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </section>
 
           <div className="screen-footer">

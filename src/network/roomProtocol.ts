@@ -88,6 +88,7 @@ export interface TvPublicPlayer {
   seatNumber: number;
   name: string;
   avatarId?: string;
+  isHost?: boolean;
   isAlive: boolean;
   isSilenced: boolean;
   isConnected: boolean;
@@ -106,6 +107,7 @@ export interface TvAwardEntry {
 
 export interface PublicTvState {
   roomCode: string;
+  hostId?: string;
   joinUrl: string;
   playMode: RoomPlayMode;
   stage: TvStage;
@@ -175,6 +177,7 @@ export interface DefenseTimerState {
 
 export interface RoomPublicSnapshot {
   roomCode: string;
+  hostId?: string;
   playMode: RoomPlayMode;
   nightStepTimeoutSec: number;
   nightStepEndsAt: number | null;

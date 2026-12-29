@@ -16,7 +16,7 @@ import type {
   PublicTvState,
   RoomPublicSnapshot,
 } from '../../network/roomProtocol';
-import { buildPublicTvState } from '../../services/roomComms';
+import { buildPublicTvState, isPlayerRoomHost } from '../../services/roomComms';
 import { buildDawnNewspaperHeadline } from '../../utils/dawnNewspaper';
 import { releaseScreenWakeLock, requestScreenWakeLock } from '../../utils/wakeLock';
 import {
@@ -744,6 +744,14 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                     </div>
 
                     <div className="row-center" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
+                      {state.stage === 'lobby' && isPlayerRoomHost(p, state.hostId) && (
+                        <span
+                          className="team-tag neutral"
+                          style={{ fontSize: 'clamp(0.85rem, 1.1vw, 1.2rem)', padding: '4px 10px' }}
+                        >
+                          المضيف
+                        </span>
+                      )}
                       {state.stage === 'vote_result' && p.voteCount > 0 && (
                         <span
                           className="team-tag mafia tabular"

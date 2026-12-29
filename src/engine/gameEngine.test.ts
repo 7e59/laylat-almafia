@@ -1735,4 +1735,84 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       (globalThis as unknown as { localStorage?: unknown }).localStorage = prevLs;
     }
   });
+
+  it('منظور المضيف والضيف: شارة «المضيف» تظهر للمضيف الحقيقي فقط، واسم المضيف الحقيقي يظهر للضيوف وفي إشعار الدعوة بدل كلمة «المضيف»', async () => {
+    const { buildPublicTvState, isPlayerRoomHost, resolveRoomHostName } = await import(
+      '../services/roomComms'
+    );
+
+    // 1. Even if players array is reordered (guest at index 0, host at index 1), only hostId gets the Host badge
+    const players = [
+      { id: 'p_2', seatNumber: 1, name: 'دانه', alive: true, isHost: false, connected: true },
+      { id: 'p_1', seatNumber: 2, name: 'حمود', alive: true, isHost: true, connected: true },
+      { id: 'p_3', seatNumber: 3, name: 'سارة', alive: true, isHost: false, connected: true },
+    ];
+    const hostId = 'p_1';
+    const guestId = 'p_2';
+
+    // Guest view check
+    expect(isPlayerRoomHost(players[0], hostId)).toBe(false); // دانه (guest) is NOT host
+    expect(isPlayerRoomHost(players[1], hostId)).toBe(true); // حمود IS host
+    expect(isPlayerRoomHost(players[2], hostId)).toBe(false); // سارة is NOT host
+    expect(players.filter((p) => p.id === guestId).map((p) => p.name)).toEqual(['دانه']);
+
+    // TV Display state preserves authoritative hostId & per-player isHost
+    const tv = buildPublicTvState({
+      snapshot: {
+        roomCode: '5511',
+        hostId,
+        playMode: 'in_person',
+        nightStepTimeoutSec: 30,
+        nightStepEndsAt: null,
+        stage: 'lobby',
+        round: 1,
+        settings: createDefaultSettings(),
+        players,
+        activeNightStep: null,
+        narratorCaption: '',
+        discussionEndsAt: null,
+        defenseTimer: null,
+        activeChaosEvent: null,
+        lastDoctorTargetId: null,
+        lastMutedTargetId: null,
+        mutedPlayerIdToday: null,
+        runoffCandidateIds: null,
+        lastNightOutcome: null,
+        lastVoteOutcome: null,
+        pendingHunterId: null,
+        votedPlayerIds: [],
+        readyPlayerIds: [],
+        history: [],
+        winner: null,
+      },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=5511',
+    });
+    expect(tv.hostId).toBe('p_1');
+    expect(tv.players.find((p) => p.id === 'p_1')?.isHost).toBe(true);
+    expect(tv.players.find((p) => p.id === 'p_2')?.isHost).toBe(false);
+
+    // 2. Host real name ("حمود") is used for lobby & invite notifications instead of generic "المضيف"
+    expect(
+      resolveRoomHostName({
+        inputName: 'المضيف',
+        savedName: 'حمود',
+        profileName: 'لاعب',
+      })
+    ).toBe('حمود');
+    expect(
+      resolveRoomHostName({
+        inputName: '',
+        savedName: '',
+        profileName: 'حمود',
+      })
+    ).toBe('حمود');
+    expect(
+      resolveRoomHostName({
+        inputName: 'المضيف',
+        savedName: 'لاعب',
+        profileName: 'المضيف',
+        fallback: 'صديقك',
+      })
+    ).toBe('صديقك');
+  });
 });
