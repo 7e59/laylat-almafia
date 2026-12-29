@@ -45,7 +45,7 @@ import {
   sanitizeSettings,
   validateRoleDistribution,
 } from './gameEngine';
-import { NARRATOR_MANIFEST, type NarratorClipId } from '../audio/narratorManifest';
+import { NARRATOR_MANIFEST } from '../audio/narratorManifest';
 import type { GameState, Player } from './types';
 
 function makePlayer(
@@ -1946,57 +1946,16 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(tvState.sessionRoundsCompleted).toBe(1);
   });
 
-  it('تغطية خريطة الراوي 100% لجميع الأدوار الليلية ووجود ملفات الاستوديو الأصلية على القرص', async () => {
+  it('تغطية صوت الراوي الأصلي 100% لجميع الأدوار الليلية والمراحل بما فيها القنّاص (ملفات MP3 موجودة فعلياً)', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const publicDir = path.resolve(process.cwd(), 'public');
 
-    const nightRolesWithAudio = [
-      'mafia',
-      'godfather',
-      'silencer',
-      'muter',
-      'spy',
-      'serial_killer',
-      'sniper',
-      'doctor',
-      'bodyguard',
-      'detective',
-      'gambler',
-      'lovers',
-    ] as const;
-
-    // Roles that already have studio Gemini Charon MP3s on disk (sniper awaits Gemini Charon generation)
-    const studioGeneratedRoles = new Set<string>([
-      'mafia',
-      'godfather',
-      'silencer',
-      'muter',
-      'spy',
-      'serial_killer',
-      'doctor',
-      'bodyguard',
-      'detective',
-      'gambler',
-      'lovers',
-    ]);
-
-    for (const role of nightRolesWithAudio) {
-      const wakeId = `${role}_wake` as NarratorClipId;
-      const sleepId = `${role}_sleep` as NarratorClipId;
-      expect(NARRATOR_MANIFEST[wakeId]).toBeDefined();
-      expect(NARRATOR_MANIFEST[sleepId]).toBeDefined();
-      expect(NARRATOR_MANIFEST[wakeId].scriptTashkeel.length).toBeGreaterThan(10);
-      expect(NARRATOR_MANIFEST[sleepId].scriptTashkeel.length).toBeGreaterThan(10);
-
-      if (studioGeneratedRoles.has(role)) {
-        const wakePath = path.join(publicDir, NARRATOR_MANIFEST[wakeId].file);
-        const sleepPath = path.join(publicDir, NARRATOR_MANIFEST[sleepId].file);
-        expect(fs.existsSync(wakePath)).toBe(true);
-        expect(fs.existsSync(sleepPath)).toBe(true);
-        expect(fs.statSync(wakePath).size).toBeGreaterThan(1000);
-        expect(fs.statSync(sleepPath).size).toBeGreaterThan(1000);
-      }
+    for (const entry of Object.values(NARRATOR_MANIFEST)) {
+      expect(entry.scriptTashkeel.length).toBeGreaterThan(10);
+      const mp3Path = path.join(publicDir, entry.file);
+      expect(fs.existsSync(mp3Path)).toBe(true);
+      expect(fs.statSync(mp3Path).size).toBeGreaterThan(10000);
     }
     // Verify Sniper wake script uses grammatically correct "هذه الليلة"
     expect(NARRATOR_MANIFEST.sniper_wake.scriptTashkeel).toContain('اللَّيْلَة');
