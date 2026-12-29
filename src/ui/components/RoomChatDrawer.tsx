@@ -346,7 +346,7 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
               <input
                 ref={inputRef}
                 type="text"
-                className="input"
+                className="text-input"
                 value={draft}
                 maxLength={140}
                 placeholder="اكتب رسالتك…"
@@ -356,7 +356,15 @@ export const RoomChatDrawer: React.FC<RoomChatDrawerProps> = ({
                   }, 180);
                 }}
                 onChange={(e) => setDraft(e.target.value)}
-                style={{ flex: 1, minHeight: 40, fontSize: 13.5 }}
+                style={{
+                  flex: 1,
+                  height: 40,
+                  minHeight: 40,
+                  fontSize: 13.5,
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-subtle)',
+                }}
               />
               <button
                 type="submit"

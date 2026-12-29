@@ -57,7 +57,8 @@ export class NarratorAudioEngine {
   }
 
   public unlock(): void {
-    if (this.unlocked) return;
+    // Never hijack an actively playing clip (prevents cutting off night_start on Night 1)
+    if (this.unlocked || this.currentCleanup !== null) return;
     const audio = this.getAudio();
     if (!audio) return;
     try {
@@ -139,6 +140,7 @@ export class NarratorAudioEngine {
       audio.volume = 1;
       audio.src = url;
       audio.load();
+      this.unlocked = true;
 
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {

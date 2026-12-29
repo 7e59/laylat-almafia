@@ -29,6 +29,7 @@ import {
   buildRoleDeck,
   canPlayerPerformNightStep,
   checkTeamWinner,
+  computeAutoBalancedSettings,
   createDefaultSettings,
   createInitialGameState,
   GAME_PRESETS,
@@ -1172,5 +1173,58 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
         expect(tail).not.toMatch(/\buse(Effect|State|Memo|Callback|Ref)\s*\(/);
       }
     }
+  });
+
+  it('توزيع متوازن تلقائياً لا يوزّع أي دور خاص مغلق (OFF) مثل الحارس أو العراب عند 4-6 لاعبين', () => {
+    for (const count of [4, 5, 6]) {
+      const balanced = computeAutoBalancedSettings({
+        ...createDefaultSettings(),
+        playerCount: count,
+      });
+      expect(balanced.specialRoles.bodyguard).toBe(false);
+      expect(balanced.specialRoles.godfather).toBe(false);
+
+      const names = Array.from({ length: count }, (_, i) => `لاعب ${i + 1}`);
+      const dealt = assignPlayers(names, balanced);
+      const dealtRoles = dealt.map((p) => p.role);
+
+      for (const [roleId, enabled] of Object.entries(balanced.specialRoles)) {
+        if (!enabled) {
+          expect(dealtRoles).not.toContain(roleId);
+        }
+      }
+    }
+  });
+
+  it('المرور بشاشة تقرير الفجر بعد الليلة الثانية حتى عندما يكون المضيف مُقصى (شبح) دون تخطّيها للنقاش', () => {
+    const state = createInitialGameState({
+      ...createDefaultSettings(),
+      playerCount: 5,
+      mafiaCount: 1,
+      specialRoles: {
+        ...createDefaultSettings().specialRoles,
+        doctor: true,
+        detective: true,
+      },
+    });
+    state.players = [
+      { id: 'p_1', seatNumber: 1, name: 'المضيف', role: 'doctor', alive: false, eliminatedRound: 1 },
+      { id: 'p_2', seatNumber: 2, name: 'أحمد', role: 'mafia', alive: true },
+      { id: 'p_3', seatNumber: 3, name: 'سارة', role: 'detective', alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'عمر', role: 'citizen', alive: true },
+      { id: 'p_5', seatNumber: 5, name: 'نورة', role: 'citizen', alive: true },
+    ];
+    state.round = 2;
+    state.phase = 'night';
+    state.nightActions = { mafiaTargets: ['p_4'] };
+
+    const resolved = resolveNightPhase(state);
+    expect(resolved.outcome.round).toBe(2);
+    expect(resolved.outcome.killedPlayerIds).toEqual(['p_4']);
+    expect(resolved.winner).toBeNull();
+    // Host is eliminated (ghost) yet night resolution produces a valid dawn report (not skipped to discussion)
+    const hostAfterNight = resolved.players.find((p) => p.id === 'p_1');
+    expect(hostAfterNight?.alive).toBe(false);
+    expect(resolved.outcome.summaryLines.length).toBeGreaterThan(0);
   });
 });
