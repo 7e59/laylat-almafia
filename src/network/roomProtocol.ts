@@ -174,6 +174,7 @@ export interface RoomPublicSnapshot {
 export type ClientToHostMsg =
   | { type: 'join'; name: string; reconnectPlayerId?: string; profileId?: string }
   | { type: 'JOIN_AS_TV'; tvId?: string }
+  | { type: 'NARRATOR_ENDED'; clipId?: string; requestId?: string }
   | { type: 'ready_role' }
   | {
       type: 'night_action';
@@ -215,6 +216,7 @@ export type HostToClientMsg =
       clipId?: NarratorClipId;
       sequence?: NarratorClipId[];
       gapMs?: number;
+      requestId?: string;
       timestamp: number;
     }
   | { type: 'NARRATOR_STOP' }

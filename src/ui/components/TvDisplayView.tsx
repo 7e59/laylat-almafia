@@ -185,7 +185,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
           )}
         </div>
 
-        <div className="row-center" style={{ gap: 'clamp(10px, 1.2vw, 18px)' }}>
+        <div className="row-center" style={{ gap: 'clamp(12px, 1.5vw, 22px)' }}>
           <span className="text-secondary tabular tv-header-room">
             الغرفة:{' '}
             <strong style={{ color: 'var(--text-primary)' }} dir="ltr">
@@ -196,25 +196,25 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
             <button
               type="button"
               className="icon-btn"
-              style={{ width: 46, height: 46 }}
+              style={{ width: 52, height: 52 }}
               onClick={onToggleTvMute}
               aria-label={tvMuted ? 'تشغيل صوت الراوي' : 'كتم صوت الراوي'}
               title={tvMuted ? 'تشغيل الصوت' : 'كتم الصوت'}
             >
-              {tvMuted ? <VolumeOffIcon size={22} /> : <VolumeOnIcon size={22} />}
+              {tvMuted ? <VolumeOffIcon size={24} /> : <VolumeOnIcon size={24} />}
             </button>
           )}
           <button
             type="button"
             className="btn btn-secondary"
             style={{
-              minHeight: 46,
-              paddingInline: 18,
-              fontSize: 'clamp(0.95rem, 1.2vw, 1.25rem)',
+              minHeight: 52,
+              paddingInline: 22,
+              fontSize: 'clamp(1.05rem, 1.35vw, 1.4rem)',
             }}
             onClick={onCloseTvMode}
           >
-            <CloseIcon size={18} />
+            <CloseIcon size={20} />
             <span>خروج</span>
           </button>
         </div>
@@ -516,7 +516,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               )}
             </div>
 
-            <div className="tv-players-grid">
+            <div className={`tv-players-grid ${state.players.length > 6 ? 'tv-grid-dense' : ''}`}>
               {state.players.map((p) => {
                 const roleDef = p.revealedRole ? ROLES[p.revealedRole] : null;
                 return (
@@ -553,8 +553,8 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="row-center" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                      {state.stage === 'voting' && p.isAlive && p.voteCount > 0 && (
+                    <div className="row-center" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
+                      {state.stage === 'vote_result' && p.voteCount > 0 && (
                         <span
                           className="team-tag mafia tabular"
                           style={{ fontSize: 'clamp(0.9rem, 1.15vw, 1.25rem)', padding: '4px 10px' }}

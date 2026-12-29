@@ -162,6 +162,55 @@ export function shouldMuteHostLocalNarrator(
   return playMode === 'in_person' && tvDisplayCount > 0 && !hostLocalOverride;
 }
 
+/**
+ * Sequential Audio Queue for TV Display so incoming NARRATOR_PLAY commands
+ * NEVER cut off an actively playing night_start or role wake clip.
+ */
+export class SequentialTvAudioQueue {
+  private chain: Promise<void> = Promise.resolve();
+  private generation = 0;
+
+  public enqueue(task: () => Promise<void>): Promise<void> {
+    const myGen = this.generation;
+    const next = this.chain.then(async () => {
+      if (this.generation !== myGen) return;
+      await task();
+    });
+    this.chain = next.catch(() => {});
+    return next;
+  }
+
+  public clear(): void {
+    this.generation += 1;
+    this.chain = Promise.resolve();
+  }
+}
+
+/**
+ * Host-side synchronization helper: waits for TV's `NARRATOR_ENDED` ack for `requestId`
+ * with a generous fallback timeout (clip duration + safety margin) so clips never cut off.
+ */
+export function waitForTvNarratorAck(params: {
+  requestId: string;
+  registerWaiter: (requestId: string, resolve: () => void) => void;
+  clearWaiter: (requestId: string) => void;
+  fallbackMs?: number;
+}): Promise<void> {
+  const { requestId, registerWaiter, clearWaiter, fallbackMs = 9500 } = params;
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearWaiter(requestId);
+      resolve();
+    };
+    const timer = setTimeout(finish, fallbackMs);
+    registerWaiter(requestId, finish);
+  });
+}
+
 const GENERIC_TV_NIGHT_LABELS: Record<NightRoleStepId, string> = {
   mafia: 'دور المافيا…',
   silencer: 'دور المُعطّل…',
@@ -188,9 +237,12 @@ export function buildPublicTvState(params: {
   const { snapshot, joinUrl, votes = [], fullPlayersForGameOver } = params;
   const isGameOver = snapshot.stage === 'game_over';
 
-  // Tally public live votes during voting
+  // Never leak individual live vote counts during secret voting; show counts only after voting ends
   const voteCounts = new Map<string, number>();
-  if (snapshot.stage === 'voting' || snapshot.stage === 'vote_result') {
+  const canExposeIndividualVotes =
+    snapshot.stage === 'vote_result' ||
+    (snapshot.stage === 'voting' && snapshot.settings.votingMode === 'quick');
+  if (canExposeIndividualVotes) {
     for (const v of votes) {
       if (v.targetId) {
         voteCounts.set(v.targetId, (voteCounts.get(v.targetId) ?? 0) + (v.weight || 1));

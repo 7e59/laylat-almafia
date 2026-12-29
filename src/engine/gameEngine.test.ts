@@ -1323,4 +1323,95 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     expect(shouldMuteHostLocalNarrator('in_person', 1, true)).toBe(false);
     expect(shouldMuteHostLocalNarrator('remote', 1, false)).toBe(false);
   });
+
+  it('تزامن صوت التلفزيون (NARRATOR_ENDED + Audio Queue) يمنع قطع المقاطع، والتصويت السري يخفي عداد الأصوات الفردي على TV', async () => {
+    const {
+      buildPublicTvState,
+      SequentialTvAudioQueue,
+      waitForTvNarratorAck,
+    } = await import('../services/roomComms');
+
+    // 1. SequentialTvAudioQueue + NARRATOR_ENDED ack guarantees night_start & wake clips finish 100%
+    const queue = new SequentialTvAudioQueue();
+    const waiters = new Map<string, () => void>();
+    const timeline: string[] = [];
+
+    const req1 = 'req_night_start';
+    const hostWait1 = waitForTvNarratorAck({
+      requestId: req1,
+      registerWaiter: (id, r) => waiters.set(id, r),
+      clearWaiter: (id) => waiters.delete(id),
+      fallbackMs: 2000,
+    });
+
+    void queue.enqueue(async () => {
+      timeline.push('night_start_begin');
+      await new Promise((r) => setTimeout(r, 35));
+      timeline.push('night_start_end');
+      waiters.get(req1)?.();
+    });
+
+    // Even if a second clip is enqueued immediately (e.g. fast bot), queue runs strictly sequentially
+    const secondDone = queue.enqueue(async () => {
+      timeline.push('mafia_wake_begin');
+      await new Promise((r) => setTimeout(r, 20));
+      timeline.push('mafia_wake_end');
+    });
+
+    await hostWait1;
+    await secondDone;
+    expect(timeline).toEqual([
+      'night_start_begin',
+      'night_start_end',
+      'mafia_wake_begin',
+      'mafia_wake_end',
+    ]);
+
+    // 2. Secret voting on TV hides individual vote counts while showing votedCount; vote_result reveals counts
+    const baseSnap = {
+      roomCode: '2304',
+      playMode: 'in_person' as const,
+      nightStepTimeoutSec: 30,
+      nightStepEndsAt: null,
+      stage: 'voting' as const,
+      round: 1,
+      settings: { ...createDefaultSettings(), votingMode: 'secret' as const },
+      players: [
+        { id: 'p_1', seatNumber: 1, name: 'المضيف', alive: true, isHost: true, connected: true },
+        { id: 'p_2', seatNumber: 2, name: 'أحمد', alive: true, isHost: false, connected: true },
+      ],
+      activeNightStep: null,
+      narratorCaption: '',
+      discussionEndsAt: null,
+      defenseTimer: null,
+      activeChaosEvent: null,
+      lastDoctorTargetId: null,
+      lastMutedTargetId: null,
+      mutedPlayerIdToday: null,
+      runoffCandidateIds: null,
+      lastNightOutcome: null,
+      lastVoteOutcome: null,
+      pendingHunterId: null,
+      votedPlayerIds: ['p_1'],
+      readyPlayerIds: [],
+      history: [],
+      winner: null,
+    };
+    const votes = [{ voterId: 'p_1', targetId: 'p_2', weight: 1 }];
+
+    const secretVotingTv = buildPublicTvState({
+      snapshot: baseSnap,
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=2304',
+      votes,
+    });
+    expect(secretVotingTv.votedCount).toBe(1);
+    expect(secretVotingTv.players.every((p) => p.voteCount === 0)).toBe(true);
+
+    const voteResultTv = buildPublicTvState({
+      snapshot: { ...baseSnap, stage: 'vote_result' },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=2304',
+      votes,
+    });
+    expect(voteResultTv.players.find((p) => p.id === 'p_2')?.voteCount).toBe(1);
+  });
 });

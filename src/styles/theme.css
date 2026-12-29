@@ -1138,7 +1138,8 @@ input:focus-visible {
 }
 
 .tv-header-room {
-  font-size: clamp(1.1rem, 1.65vw, 1.85rem);
+  font-size: clamp(1.25rem, 1.85vw, 2.1rem);
+  font-weight: 600;
 }
 
 .tv-body {
@@ -1257,35 +1258,53 @@ input:focus-visible {
   -webkit-overflow-scrolling: touch;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(12px, 1.4vw, 22px);
+  gap: clamp(14px, 1.6vw, 24px);
   align-content: start;
   padding-bottom: 4px;
 }
 
-@media (min-width: 1440px) {
-  .tv-players-grid {
+.tv-players-grid.tv-grid-dense {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 1200px) {
+  .tv-players-grid.tv-grid-dense {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 .tv-player-card {
-  min-height: clamp(68px, 8dvh, 100px);
-  padding: clamp(12px, 1.4dvh, 20px) clamp(14px, 1.6vw, 24px);
+  min-height: clamp(78px, 9.5dvh, 118px);
+  padding: clamp(14px, 1.8dvh, 24px) clamp(16px, 1.8vw, 26px);
   border-radius: 14px;
+  gap: 10px;
+}
+
+.tv-players-grid.tv-grid-dense .tv-player-card {
+  min-height: clamp(66px, 7.6dvh, 96px);
+  padding: clamp(10px, 1.3dvh, 18px) clamp(12px, 1.4vw, 20px);
 }
 
 .tv-player-seat {
-  width: clamp(36px, 3vw, 52px);
-  height: clamp(36px, 3vw, 52px);
-  font-size: clamp(1rem, 1.35vw, 1.5rem);
+  width: clamp(38px, 3.2vw, 54px);
+  height: clamp(38px, 3.2vw, 54px);
+  font-size: clamp(1.05rem, 1.4vw, 1.55rem);
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .tv-player-name {
-  font-size: clamp(1.3rem, 2.1vw, 2.3rem);
+  font-size: clamp(1.3rem, 2vw, 2.25rem);
   font-weight: 700;
   line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+}
+
+.tv-players-grid.tv-grid-dense .tv-player-name {
+  font-size: clamp(1.15rem, 1.65vw, 1.85rem);
 }
 
 @media (max-width: 900px) and (orientation: portrait) {

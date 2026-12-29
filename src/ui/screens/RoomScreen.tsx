@@ -96,9 +96,11 @@ import {
   getAuthorizedChatRecipientIds,
   loadHostRoomSnapshot,
   saveHostRoomSnapshot,
+  SequentialTvAudioQueue,
   shouldBroadcastNarratorAudio,
   shouldMuteHostLocalNarrator,
   shouldSendNarratorToTv,
+  waitForTvNarratorAck,
   type PersistedHostSnapshot,
 } from '../../services/roomComms';
 import {
@@ -447,6 +449,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   standaloneTvMutedRef.current = standaloneTvMuted;
   const [standaloneTvQr, setStandaloneTvQr] = useState<string | null>(null);
   const autoTvJoinedRef = useRef(false);
+  const tvAudioQueueRef = useRef<SequentialTvAudioQueue>(new SequentialTvAudioQueue());
+  const tvNarratorWaitersRef = useRef<Map<string, () => void>>(new Map());
 
   // Controllers & Host authoritative refs
   const hostCtrlRef = useRef<HostRoomController | null>(null);
@@ -954,11 +958,28 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const hostPlayNarratorClip = async (clipId: NarratorClipId): Promise<void> => {
     const hs = hostStateRef.current;
     const connectedTvs = hs.tvDisplays.filter((t) => t.connected);
+    const requestId = `nr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const audioPacket: HostToClientMsg = {
       type: 'NARRATOR_PLAY',
       clipId,
+      requestId,
       timestamp: Date.now(),
     };
+    const muteLocalForTv = shouldMuteHostLocalNarrator(
+      hs.playMode,
+      connectedTvs.length,
+      hostOverridePlayLocalRef.current
+    );
+    const waitTvPromise =
+      muteLocalForTv && connectedTvs.length > 0 && voiceEnabledRef.current
+        ? waitForTvNarratorAck({
+            requestId,
+            registerWaiter: (id, resolve) => tvNarratorWaitersRef.current.set(id, resolve),
+            clearWaiter: (id) => tvNarratorWaitersRef.current.delete(id),
+            fallbackMs: 9500,
+          })
+        : null;
+
     if (shouldBroadcastNarratorAudio(hs.playMode, voiceEnabledRef.current)) {
       hostCtrlRef.current?.broadcast(audioPacket);
     } else if (shouldSendNarratorToTv(connectedTvs.length, voiceEnabledRef.current)) {
@@ -966,16 +987,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         hostCtrlRef.current?.sendTo(tv.peerId, audioPacket);
       }
     }
-    const muteLocalForTv = shouldMuteHostLocalNarrator(
-      hs.playMode,
-      connectedTvs.length,
-      hostOverridePlayLocalRef.current
-    );
+
     if (voiceEnabledRef.current && !localNarratorMutedRef.current && !muteLocalForTv) {
       await playNarratorClip(clipId);
+    } else if (waitTvPromise) {
+      await waitTvPromise;
     } else if (voiceEnabledRef.current) {
-      // Allow TV / remote players enough time to hear the clip cleanly
-      await sleep(3400);
+      await sleep(5500);
     }
   };
 
@@ -985,12 +1003,29 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   ): Promise<void> => {
     const hs = hostStateRef.current;
     const connectedTvs = hs.tvDisplays.filter((t) => t.connected);
+    const requestId = `nrs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const audioPacket: HostToClientMsg = {
       type: 'NARRATOR_PLAY',
       sequence: clips,
       gapMs,
+      requestId,
       timestamp: Date.now(),
     };
+    const muteLocalForTv = shouldMuteHostLocalNarrator(
+      hs.playMode,
+      connectedTvs.length,
+      hostOverridePlayLocalRef.current
+    );
+    const waitTvPromise =
+      muteLocalForTv && connectedTvs.length > 0 && voiceEnabledRef.current
+        ? waitForTvNarratorAck({
+            requestId,
+            registerWaiter: (id, resolve) => tvNarratorWaitersRef.current.set(id, resolve),
+            clearWaiter: (id) => tvNarratorWaitersRef.current.delete(id),
+            fallbackMs: Math.max(9500, clips.length * 8500),
+          })
+        : null;
+
     if (shouldBroadcastNarratorAudio(hs.playMode, voiceEnabledRef.current)) {
       hostCtrlRef.current?.broadcast(audioPacket);
     } else if (shouldSendNarratorToTv(connectedTvs.length, voiceEnabledRef.current)) {
@@ -998,18 +1033,20 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         hostCtrlRef.current?.sendTo(tv.peerId, audioPacket);
       }
     }
-    const muteLocalForTv = shouldMuteHostLocalNarrator(
-      hs.playMode,
-      connectedTvs.length,
-      hostOverridePlayLocalRef.current
-    );
+
     if (voiceEnabledRef.current && !localNarratorMutedRef.current && !muteLocalForTv) {
       await playNarratorSequence(clips, gapMs);
+    } else if (waitTvPromise) {
+      await waitTvPromise;
     }
   };
 
   const hostStopNarrator = () => {
     stopNarrator();
+    for (const resolve of tvNarratorWaitersRef.current.values()) {
+      resolve();
+    }
+    tvNarratorWaitersRef.current.clear();
     const hs = hostStateRef.current;
     if (hs.playMode === 'remote') {
       hostCtrlRef.current?.broadcast({ type: 'NARRATOR_STOP' });
@@ -1799,6 +1836,16 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       },
       onClientMessage: (peerId, msg) => {
         const hs = hostStateRef.current;
+        if (msg.type === 'NARRATOR_ENDED') {
+          if (msg.requestId) {
+            const waiter = tvNarratorWaitersRef.current.get(msg.requestId);
+            if (waiter) {
+              tvNarratorWaitersRef.current.delete(msg.requestId);
+              waiter();
+            }
+          }
+          return;
+        }
         if (msg.type === 'JOIN_AS_TV') {
           // Strictly isolated from hs.peers and hs.players — TV NEVER gets a role or vote!
           const existingTv = hs.tvDisplays.find(
@@ -2256,14 +2303,22 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               playVictory();
             }
           } else if (msg.type === 'NARRATOR_PLAY') {
-            if (!standaloneTvMutedRef.current) {
-              if (msg.sequence && msg.sequence.length > 0) {
-                void playNarratorSequence(msg.sequence, msg.gapMs ?? 500);
-              } else if (msg.clipId) {
-                void playNarratorClip(msg.clipId);
+            void tvAudioQueueRef.current.enqueue(async () => {
+              if (!standaloneTvMutedRef.current) {
+                if (msg.sequence && msg.sequence.length > 0) {
+                  await playNarratorSequence(msg.sequence, msg.gapMs ?? 500);
+                } else if (msg.clipId) {
+                  await playNarratorClip(msg.clipId);
+                }
               }
-            }
+              tvCtrlRef.current?.send({
+                type: 'NARRATOR_ENDED',
+                clipId: msg.clipId,
+                requestId: msg.requestId,
+              });
+            });
           } else if (msg.type === 'NARRATOR_STOP') {
+            tvAudioQueueRef.current.clear();
             stopNarrator();
           } else if (msg.type === 'error') {
             setErrorMsg(msg.message);
