@@ -129,12 +129,12 @@ export const NARRATOR_MANIFEST: Record<NarratorClipId, NarratorManifestEntry> = 
   sniper_wake: {
     id: 'sniper_wake',
     file: 'audio/narrator/sniper_wake.mp3',
-    scriptTashkeel: 'القَنَّاصُ... افْتَحْ عَيْنَيْكَ... هَلْ سَتُطْلِقُ رَصَاصَتَكَ الوَحِيدَةَ هَذِهِ اللَّيْلَةَ؟',
+    scriptTashkeel: 'القَنَّاص... افْتَحْ عَيْنَيْك... هَلْ سَتُطْلِقُ رَصَاصَتَكَ الوَحِيدَةَ هَذِهِ اللَّيْلَة؟',
   },
   sniper_sleep: {
     id: 'sniper_sleep',
     file: 'audio/narrator/sniper_sleep.mp3',
-    scriptTashkeel: 'القَنَّاصُ... أَغْمِضْ عَيْنَيْكَ.',
+    scriptTashkeel: 'القَنَّاص... أَغْمِضْ عَيْنَيْك.',
   },
   doctor_wake: {
     id: 'doctor_wake',

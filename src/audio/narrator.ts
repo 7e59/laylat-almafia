@@ -20,7 +20,7 @@ export const NARRATOR_CAPTIONS: Record<NarratorClipId, string> = {
   spy_sleep: 'الجاسوس… أغمض عينيك',
   serial_killer_wake: 'القاتل المتسلسل… افتح عينيك واختر ضحيتك',
   serial_killer_sleep: 'القاتل المتسلسل… أغمض عينيك',
-  sniper_wake: 'القنّاص… افتح عينيك، هل ستطلق رصاصتك الوحيدة الليلة؟',
+  sniper_wake: 'القنّاص… افتح عينيك، هل ستطلق رصاصتك الوحيدة هذه الليلة؟',
   sniper_sleep: 'القنّاص… أغمض عينيك',
   doctor_wake: 'الطبيب… افتح عينيك، من ستحمي الآن؟',
   doctor_sleep: 'الطبيب… أغمض عينيك',

@@ -14,7 +14,7 @@ export class NarratorAudioEngine {
   private currentCleanup: (() => void) | null = null;
   private playSeq = 0;
   private unlocked = false;
-  private allowSpeechFallback = true;
+  private allowSpeechFallback = false;
   private gestureBound = false;
 
   constructor() {

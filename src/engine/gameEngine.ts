@@ -88,7 +88,7 @@ export const GAME_PRESETS: GamePreset[] = [
   {
     id: 'quick',
     label: 'كلاسيك سريعة',
-    summary: 'مافيا + طبيب + محقق + عفوين بدون تعقيد',
+    summary: 'مافيا + طبيب + محقق + مواطنون بدون تعقيد',
     apply: (current) => {
       const n = Math.max(4, Math.min(20, current.playerCount));
       return sanitizeSettings({
