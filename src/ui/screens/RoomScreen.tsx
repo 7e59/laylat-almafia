@@ -704,6 +704,14 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     return () => window.clearInterval(id);
   }, [snapshot?.stage, snapshot?.discussionEndsAt, snapshot?.defenseTimer, snapshot?.nightStepEndsAt]);
 
+  // Auto-close chat drawer on critical full-screen reports (Dawn Report & Game Over)
+  useEffect(() => {
+    if (snapshot?.stage === 'night_result' || snapshot?.stage === 'game_over') {
+      setChatDrawerOpen(false);
+      setChatRequestedChannel(null);
+    }
+  }, [snapshot?.stage]);
+
   // Mark visible chat messages as seen while the unified chat drawer is open
   useEffect(() => {
     if (!chatDrawerOpen) return;
@@ -3388,6 +3396,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             friends={friends}
             recentPlayers={recentPlayers}
             onlineIds={onlineIds}
+            inRoomProfileIds={
+              new Set(
+                snapshot.players
+                  .map((p) => p.profileId)
+                  .filter((id): id is string => Boolean(id))
+              )
+            }
           />
 
           {isHost && (
@@ -5189,7 +5204,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   تخميناتك السرية أثناء الليل
                 </span>
                 <span className="text-secondary" style={{ fontSize: 14 }}>
-                  أصبت المافيا في {hits} من {formatNightsCount(entries.length)}
+                  {entries.length === 1
+                    ? `أصبت المافيا في ${hits} من 1 (ليلة واحدة)`
+                    : `أصبت المافيا في ${hits} من ${formatNightsCount(entries.length)}`}
                 </span>
               </section>
             );

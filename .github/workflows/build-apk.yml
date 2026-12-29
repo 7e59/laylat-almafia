@@ -27,6 +27,15 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Restore Android Firebase config (if secret configured)
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$ANDROID_GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
+            echo "Restored android/app/google-services.json for FCM build"
+          fi
+
       - name: Install dependencies and build web assets
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}

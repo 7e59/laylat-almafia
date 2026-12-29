@@ -22,6 +22,7 @@ interface InviteFriendsModalProps {
   friends: FriendEntry[];
   recentPlayers: RecentPlayerEntry[];
   onlineIds: Set<string>;
+  inRoomProfileIds?: Set<string>;
 }
 
 export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
@@ -34,6 +35,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
   friends,
   recentPlayers,
   onlineIds,
+  inRoomProfileIds,
 }) => {
   const [tick, setTick] = useState(0);
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -152,6 +154,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
           {combined.map((person) => {
             // touch tick to re-render cooldown seconds smoothly
             void tick;
+            const isAlreadyInRoom = Boolean(inRoomProfileIds?.has(person.id));
             const cooldown = getInviteCooldownRemainingSec(person.id);
             const isSending = sendingId === person.id;
             return (
@@ -163,7 +166,10 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
                         width: 8,
                         height: 8,
                         borderRadius: 4,
-                        backgroundColor: person.online ? 'var(--success)' : 'var(--border-strong)',
+                        backgroundColor:
+                          isAlreadyInRoom || person.online
+                            ? 'var(--success)'
+                            : 'var(--border-strong)',
                       }}
                     />
                     <span className="player-name" style={{ fontSize: 14 }}>
@@ -171,27 +177,44 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
                     </span>
                   </div>
                   <span className="text-muted" style={{ fontSize: 11.5 }}>
-                    {person.online ? 'متصل الآن' : person.isFriend ? 'صديق' : 'لعبت معه مؤخراً'}
+                    {isAlreadyInRoom
+                      ? 'انضم للغرفة'
+                      : person.online
+                      ? 'متصل الآن'
+                      : person.isFriend
+                      ? 'صديق'
+                      : 'لعبت معه مؤخراً'}
                   </span>
                 </div>
                 <div className="row-center" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ minHeight: 34, paddingInline: 12, fontSize: 12.5 }}
-                    disabled={cooldown > 0 || isSending}
-                    onClick={() => void handleSendPushInvite(person.id, person.name)}
-                  >
-                    {isSending ? 'جاري…' : cooldown > 0 ? `${cooldown} ث` : 'دعوة'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ minHeight: 34, paddingInline: 10, fontSize: 12 }}
-                    onClick={() => openWhatsAppInvite(person.name)}
-                  >
-                    واتساب
-                  </button>
+                  {isAlreadyInRoom ? (
+                    <span
+                      className="team-tag citizens"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                    >
+                      داخل الغرفة
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ minHeight: 34, paddingInline: 12, fontSize: 12.5 }}
+                        disabled={cooldown > 0 || isSending}
+                        onClick={() => void handleSendPushInvite(person.id, person.name)}
+                      >
+                        {isSending ? 'جاري…' : cooldown > 0 ? `${cooldown} ث` : 'دعوة'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ minHeight: 34, paddingInline: 10, fontSize: 12 }}
+                        onClick={() => openWhatsAppInvite(person.name)}
+                      >
+                        واتساب
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
