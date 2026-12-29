@@ -8,6 +8,7 @@ export type RoleId =
   | 'bodyguard'
   | 'hunter'
   | 'mayor'
+  | 'sniper'
   | 'lovers'
   | 'godfather'
   | 'spy'
@@ -64,6 +65,7 @@ export interface GameSettings {
   votingMode: VotingMode;
   chaosMode: boolean;
   ghostRevealEnabled: boolean;
+  ghostVoteEnabled: boolean;
   narratorStyle: NarratorStyle;
   quickMode: boolean;
 }
@@ -72,6 +74,7 @@ export interface Player {
   id: string;
   seatNumber: number;
   name: string;
+  avatarId?: string;
   role: RoleId;
   alive: boolean;
   eliminatedRound?: number;
@@ -80,12 +83,17 @@ export interface Player {
     | 'night_kill'
     | 'serial_killer_kill'
     | 'bodyguard_sacrifice'
+    | 'sniper_kill'
+    | 'sniper_regret'
     | 'day_vote'
     | 'hunter_revenge'
     | 'lover_heartbreak';
   gamblerTargetId?: string;
   loverPartnerId?: string;
   lastWill?: string;
+  ghostVoteUsed?: boolean;
+  sniperShotUsed?: boolean;
+  mayorRevealed?: boolean;
 }
 
 export type SpyNightChoice = 'kill' | 'spy';
@@ -97,6 +105,7 @@ export interface NightActionState {
   silencerTargetId?: string;
   muterTargetId?: string;
   serialKillerTargetId?: string;
+  sniperTargetId?: string;
   doctorTargetId?: string;
   bodyguardTargetId?: string;
   detectiveTargetId?: string;
@@ -106,6 +115,8 @@ export interface NightOutcome {
   round: number;
   killedPlayerIds: string[];
   sacrificedBodyguardId?: string;
+  sniperKilledId?: string;
+  sniperRegretId?: string;
   heartbrokenLoverIds: string[];
   mutedPlayerId?: string;
   savedCount: number;
@@ -118,7 +129,8 @@ export interface NightOutcome {
 export interface VoteRecord {
   voterId: string;
   targetId: string | null; // null = skip vote
-  weight: number; // 1 normally, 2 for Mayor
+  weight: number; // 1 normally, 2 for revealed Mayor
+  isGhostVote?: boolean;
 }
 
 export interface DayVoteOutcome {

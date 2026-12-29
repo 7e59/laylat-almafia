@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { playAlert, playConfirm, playCountdownTick } from '../../audio/soundEngine';
+import {
+  playAlert,
+  playConfirm,
+  playCountdownTick,
+  playHeartbeatTick,
+  triggerHeartbeatHaptic,
+} from '../../audio/soundEngine';
 import type { ChaosEvent, Player } from '../../engine/types';
 import { TopBar } from '../components/TopBar';
 import { ChatIcon, ClockIcon, SkullIcon, SunIcon } from '../icons/Icons';
@@ -45,6 +51,7 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
 
   const startDefense = (player: Player) => {
     playConfirm();
+    triggerHeartbeatHaptic();
     if (!defenseTarget) {
       wasRunningBeforeDefenseRef.current = running;
       if (running) setRunning(false);
@@ -74,8 +81,8 @@ export const DiscussionScreen: React.FC<DiscussionScreenProps> = ({
           }
           return 0;
         }
-        if (prev <= 6) {
-          playCountdownTick();
+        if (prev <= 10) {
+          playHeartbeatTick(prev);
         }
         return prev - 1;
       });

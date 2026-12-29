@@ -1,5 +1,6 @@
 import { computeRoundAwards } from '../engine/awards';
 import { isMafiaTeam, ROLES } from '../engine/roles';
+import { buildDawnNewspaperHeadline } from '../utils/dawnNewspaper';
 import type {
   ChaosEvent,
   DayVoteOutcome,
@@ -217,6 +218,7 @@ const GENERIC_TV_NIGHT_LABELS: Record<NightRoleStepId, string> = {
   muter: 'دور المُخرِس…',
   spy: 'دور الجاسوس…',
   serial_killer: 'دور القاتل المتسلسل…',
+  sniper: 'دور القنّاص…',
   doctor: 'دور الطبيب…',
   bodyguard: 'دور الحارس…',
   detective: 'دور المحقق…',
@@ -258,11 +260,18 @@ export function buildPublicTvState(params: {
       id: p.id,
       seatNumber: p.seatNumber,
       name: p.name,
+      avatarId: p.avatarId,
       isAlive: p.alive,
       isSilenced: p.alive && snapshot.mutedPlayerIdToday === p.id,
       isConnected: p.connected,
+      mayorRevealed: p.mayorRevealed,
+      ghostVoteUsed: p.ghostVoteUsed,
       voteCount: voteCounts.get(p.id) ?? 0,
-      revealedRole: isGameOver ? fullP?.role ?? p.revealedRole : p.revealedRole,
+      revealedRole: isGameOver
+        ? fullP?.role ?? p.revealedRole
+        : p.mayorRevealed
+        ? 'mayor'
+        : p.revealedRole,
       revealedLastWill: !p.alive ? p.revealedLastWill : undefined,
     };
   });
@@ -333,11 +342,18 @@ export function buildPublicTvState(params: {
     discussionEndsAt: snapshot.discussionEndsAt,
     defenseTimer: snapshot.defenseTimer,
     activeChaosEvent: snapshot.activeChaosEvent,
+    dawnNewspaper:
+      tvStage === 'dawn'
+        ? buildDawnNewspaperHeadline(snapshot.lastNightOutcome)
+        : null,
     dawnSummaryLines: snapshot.lastNightOutcome?.summaryLines ?? [],
     dawnKilledWills,
     voteSummaryLine,
     winner: isGameOver ? snapshot.winner : null,
     awards,
+    gameTimeline: isGameOver ? snapshot.history : undefined,
+    sessionRoundsCompleted: snapshot.sessionRoundsCompleted ?? 0,
+    sessionHighlights: snapshot.sessionHighlights ?? [],
   };
 }
 

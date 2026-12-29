@@ -1,10 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { unlockNarratorAudio } from '../../audio/narrator';
+import {
+  isAmbienceEnabled,
+  playHeartbeatTick,
+  playMorning,
+  setAmbienceEnabled,
+  startNightAmbience,
+  stopNightAmbience,
+} from '../../audio/soundEngine';
 import { APP_CONFIG } from '../../config/app';
 import { ROLES } from '../../engine/roles';
-import type { PublicTvState, RoomPublicSnapshot } from '../../network/roomProtocol';
+import type {
+  LiveReactionEvent,
+  PublicTvState,
+  RoomPublicSnapshot,
+} from '../../network/roomProtocol';
 import { buildPublicTvState } from '../../services/roomComms';
+import { buildDawnNewspaperHeadline } from '../../utils/dawnNewspaper';
 import { releaseScreenWakeLock, requestScreenWakeLock } from '../../utils/wakeLock';
 import {
   ClockIcon,
@@ -18,12 +31,14 @@ import {
   VolumeOffIcon,
   VolumeOnIcon,
 } from '../icons/Icons';
+import { NoirAvatar } from '../icons/NoirAvatars';
 
 interface TvDisplayViewProps {
   tvState?: PublicTvState;
   snapshot?: RoomPublicSnapshot;
   qrDataUrl: string | null;
   nowTs: number;
+  liveReactions?: LiveReactionEvent[];
   isStandaloneTv?: boolean;
   tvMuted?: boolean;
   onToggleTvMute?: () => void;
@@ -48,6 +63,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   snapshot,
   qrDataUrl,
   nowTs,
+  liveReactions = [],
   isStandaloneTv = false,
   tvMuted = false,
   onToggleTvMute,
@@ -55,12 +71,17 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   onCloseTvMode,
 }) => {
   const [activated, setActivated] = useState(!isStandaloneTv);
+  const [ambienceOn, setAmbienceOn] = useState(() => isAmbienceEnabled());
+  const [showCaseFile, setShowCaseFile] = useState(false);
+  const lastDefenseTickSecRef = useRef<number>(-1);
+  const prevStageRef = useRef<PublicTvState['stage'] | null>(null);
 
   useEffect(() => {
     if (!activated) return;
     void requestScreenWakeLock();
     return () => {
       void releaseScreenWakeLock();
+      stopNightAmbience();
     };
   }, [activated]);
 
@@ -73,7 +94,48 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
       })
     : null;
 
+  // Dynamic Web Audio Noir Ambience & Dawn Chime on TV
+  useEffect(() => {
+    if (!activated || !state) return;
+    if (state.stage === 'night' && ambienceOn) {
+      startNightAmbience();
+    } else {
+      stopNightAmbience();
+    }
+    if (prevStageRef.current !== state.stage) {
+      if (state.stage === 'dawn' && ambienceOn) {
+        playMorning();
+      }
+      if (state.stage !== 'gameover') {
+        setShowCaseFile(false);
+      }
+      prevStageRef.current = state.stage;
+    }
+  }, [activated, state?.stage, ambienceOn]);
+
+  // Accelerating heartbeat/clock pulse during the last 10 seconds of Defense on TV
+  useEffect(() => {
+    if (!activated || !ambienceOn || !state?.defenseTimer) {
+      lastDefenseTickSecRef.current = -1;
+      return;
+    }
+    const remSec = Math.ceil((state.defenseTimer.endsAt - nowTs) / 1000);
+    if (remSec > 0 && remSec <= 10 && remSec !== lastDefenseTickSecRef.current) {
+      lastDefenseTickSecRef.current = remSec;
+      playHeartbeatTick(remSec);
+    }
+  }, [activated, ambienceOn, state?.defenseTimer, nowTs]);
+
   if (!state) return null;
+
+  const toggleAmbience = () => {
+    const next = !ambienceOn;
+    setAmbienceOn(next);
+    setAmbienceEnabled(next);
+    if (next && state.stage === 'night') {
+      startNightAmbience();
+    }
+  };
 
   const handleActivateTv = async () => {
     unlockNarratorAudio();
@@ -192,6 +254,22 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               {state.roomCode}
             </strong>
           </span>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{
+              minHeight: 44,
+              paddingInline: 14,
+              fontSize: 'clamp(0.85rem, 1.1vw, 1.15rem)',
+              borderColor: ambienceOn ? 'var(--brass-border)' : 'var(--border-subtle)',
+              color: ambienceOn ? 'var(--brass)' : 'var(--text-muted)',
+            }}
+            onClick={toggleAmbience}
+            title={ambienceOn ? 'كتم المؤثرات المحيطية' : 'تشغيل المؤثرات المحيطية'}
+          >
+            <MoonIcon size={16} />
+            <span>{ambienceOn ? 'الأجواء: مفعّلة' : 'الأجواء: صامتة'}</span>
+          </button>
           {isStandaloneTv && onToggleTvMute && (
             <button
               type="button"
@@ -345,43 +423,72 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               </div>
             )}
 
-            {state.stage === 'dawn' && (
-              <div className="stack-md" style={{ width: '100%' }}>
-                <div className="surface-card accent-tint tv-stage-card stack-sm" style={{ textAlign: 'center' }}>
-                  <div
-                    className="dossier-masthead"
-                    style={{ justifyContent: 'center', fontSize: 'clamp(1rem, 1.4vw, 1.5rem)' }}
+            {state.stage === 'dawn' && (() => {
+              const paper =
+                state.dawnNewspaper ??
+                buildDawnNewspaperHeadline({
+                  round: state.round,
+                  killedPlayerIds: [],
+                  savedCount: 0,
+                  chaosEvent: state.activeChaosEvent,
+                });
+              return (
+                <div className="stack-md" style={{ width: '100%' }}>
+                  <article
+                    className="dawn-newspaper tv-stage-card stack-sm"
+                    style={{ padding: 'clamp(22px, 3dvh, 36px)' }}
                   >
-                    <SunriseIcon size={22} />
-                    <span>تقرير الفجر • الليلة {String(state.round).padStart(2, '0')}</span>
-                  </div>
-                  {state.dawnSummaryLines.map((line, i) => (
                     <div
-                      key={i}
-                      className="heading-lg"
-                      style={{ fontSize: 'clamp(1.5rem, 2.4vw, 2.7rem)', lineHeight: 1.35 }}
+                      className="dawn-newspaper-masthead"
+                      style={{ fontSize: 'clamp(0.95rem, 1.3vw, 1.35rem)' }}
                     >
-                      {line}
+                      <span className="row-center" style={{ gap: 8 }}>
+                        <SunriseIcon size={22} />
+                        <span>جريدة الفجر</span>
+                      </span>
+                      <span className="tabular">{paper.issueLabel}</span>
                     </div>
-                  ))}
-                </div>
-                {state.dawnKilledWills.length > 0 && (
-                  <div className="surface-card brass-tint stack-xs" style={{ padding: 'clamp(18px, 2.2dvh, 28px)' }}>
-                    <span
-                      className="section-label"
-                      style={{ color: 'var(--brass)', fontSize: 'clamp(1rem, 1.4vw, 1.45rem)' }}
+                    <h2
+                      className="dawn-newspaper-headline"
+                      style={{ fontSize: 'clamp(1.8rem, 3vw, 3.3rem)', margin: '8px 0 4px' }}
                     >
-                      وصيتي الأخيرة
-                    </span>
-                    {state.dawnKilledWills.map((w, idx) => (
-                      <div key={idx} style={{ fontSize: 'clamp(1.25rem, 1.8vw, 1.9rem)', lineHeight: 1.5 }}>
-                        <strong><bdi>{w.name}</bdi>:</strong> «{w.will}»
+                      {paper.headline}
+                    </h2>
+                    <p
+                      className="dawn-newspaper-sub"
+                      style={{ fontSize: 'clamp(1.05rem, 1.45vw, 1.55rem)', margin: '0 0 8px' }}
+                    >
+                      {paper.subheadline}
+                    </p>
+                    <div className="dawn-newspaper-rule" />
+                    {state.dawnSummaryLines.map((line, i) => (
+                      <div
+                        key={i}
+                        className="heading-lg"
+                        style={{ fontSize: 'clamp(1.35rem, 2.1vw, 2.3rem)', lineHeight: 1.35 }}
+                      >
+                        {line}
                       </div>
                     ))}
-                  </div>
-                )}
-              </div>
-            )}
+                  </article>
+                  {state.dawnKilledWills.length > 0 && (
+                    <div className="surface-card brass-tint stack-xs" style={{ padding: 'clamp(18px, 2.2dvh, 28px)' }}>
+                      <span
+                        className="section-label"
+                        style={{ color: 'var(--brass)', fontSize: 'clamp(1rem, 1.4vw, 1.45rem)' }}
+                      >
+                        وصيتي الأخيرة
+                      </span>
+                      {state.dawnKilledWills.map((w, idx) => (
+                        <div key={idx} style={{ fontSize: 'clamp(1.25rem, 1.8vw, 1.9rem)', lineHeight: 1.5 }}>
+                          <strong><bdi>{w.name}</bdi>:</strong> «{w.will}»
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {state.stage === 'discussion' && (
               <div className="surface-card tv-stage-card stack-sm" style={{ textAlign: 'center' }}>
@@ -497,6 +604,52 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                     </div>
                   </div>
                 )}
+                {state.gameTimeline && state.gameTimeline.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{
+                      minHeight: 48,
+                      fontSize: 'clamp(1rem, 1.35vw, 1.45rem)',
+                      borderColor: 'var(--brass-border)',
+                      color: 'var(--brass)',
+                    }}
+                    onClick={() => setShowCaseFile((v) => !v)}
+                  >
+                    {showCaseFile ? 'إخفاء ملف القضية' : 'عرض ملف القضية (ما حدث خلف الكواليس)'}
+                  </button>
+                )}
+                {showCaseFile && state.gameTimeline && state.gameTimeline.length > 0 && (
+                  <div
+                    className="surface-card stack-xs"
+                    style={{
+                      padding: 'clamp(14px, 1.8dvh, 22px)',
+                      maxHeight: '28dvh',
+                      overflowY: 'auto',
+                      textAlign: 'right',
+                    }}
+                  >
+                    <span className="section-label" style={{ color: 'var(--brass)' }}>
+                      ملف القضية — تسلسل الليالي والأيام
+                    </span>
+                    {state.gameTimeline.map((log) => (
+                      <div key={log.round} className="stack-xs" style={{ gap: 4 }}>
+                        <strong style={{ color: 'var(--brass)', fontSize: 'clamp(0.95rem, 1.2vw, 1.25rem)' }}>
+                          الجولة {log.round}
+                        </strong>
+                        {log.events.map((ev, idx) => (
+                          <div
+                            key={idx}
+                            className="text-secondary"
+                            style={{ fontSize: 'clamp(0.9rem, 1.15vw, 1.2rem)', lineHeight: 1.45 }}
+                          >
+                            • {ev}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -530,7 +683,9 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
                           <RoleCrest role={p.revealedRole} size={22} />
                         </div>
                       ) : (
-                        <span className="seat-badge tv-player-seat">{p.seatNumber}</span>
+                        <span className="noir-avatar-chip tv-player-seat">
+                          <NoirAvatar avatarId={p.avatarId} fallbackIndex={p.seatNumber - 1} size={24} />
+                        </span>
                       )}
                       <div className="stack-xs" style={{ gap: 2, minWidth: 0 }}>
                         <span className="player-name tv-player-name">
@@ -593,6 +748,58 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               })}
             </div>
 
+            {state.stage === 'lobby' &&
+              (state.sessionRoundsCompleted ?? 0) >= 1 &&
+              state.sessionHighlights &&
+              state.sessionHighlights.length > 0 && (
+                <div
+                  className="surface-card brass-tint stack-xs"
+                  style={{ padding: '12px 14px', flexShrink: 0 }}
+                >
+                  <div className="row-between">
+                    <span
+                      className="section-label"
+                      style={{ color: 'var(--brass)', fontSize: 'clamp(0.95rem, 1.2vw, 1.25rem)' }}
+                    >
+                      لوحة شرف السهرة ({state.sessionRoundsCompleted} جولات)
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+                      gap: 8,
+                    }}
+                  >
+                    {state.sessionHighlights.slice(0, 4).map((h) => (
+                      <div
+                        key={h.title}
+                        className="row-center"
+                        style={{
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <span className="noir-avatar-chip" style={{ width: 28, height: 28 }}>
+                          <NoirAvatar avatarId={h.avatarId} size={16} />
+                        </span>
+                        <div className="stack-xs" style={{ gap: 1, minWidth: 0 }}>
+                          <span style={{ fontSize: '0.78rem', color: 'var(--brass)', fontWeight: 600 }}>
+                            {h.title}
+                          </span>
+                          <span style={{ fontSize: '0.92rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <bdi>{h.playerName}</bdi> · <span className="text-muted">{h.valueLabel}</span>
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
             {state.stage === 'lobby' && state.players.length < 4 && (
               <div
                 className="text-muted"
@@ -610,6 +817,18 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
           </section>
         </div>
       )}
+
+      {/* Floating Anonymous Live Reactions Rail during Discussion / Defense */}
+      {(state.stage === 'discussion' || state.stage === 'defense') &&
+        liveReactions.length > 0 && (
+          <div className="tv-reaction-rail" aria-live="polite">
+            {liveReactions.map((r) => (
+              <div key={r.id} className="tv-reaction-pill">
+                {r.label}
+              </div>
+            ))}
+          </div>
+        )}
     </div>
   );
 

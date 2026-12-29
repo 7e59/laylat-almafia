@@ -9,6 +9,24 @@ import type {
   SpyNightChoice,
   WinnerInfo,
 } from '../engine/types';
+import type { SessionHonorHighlight } from '../services/sessionLeaderboard';
+import type { DawnHeadlineInfo } from '../utils/dawnNewspaper';
+
+export type LiveReactionId = 'suspect' | 'acting' | 'strong_defense' | 'liar';
+
+export const LIVE_REACTION_LABELS: Record<LiveReactionId, string> = {
+  suspect: 'أشك فيه',
+  acting: 'يمثّل',
+  strong_defense: 'دفاع قوي',
+  liar: 'كذاب',
+};
+
+export interface LiveReactionEvent {
+  id: string;
+  reactionId: LiveReactionId;
+  label: string;
+  timestamp: number;
+}
 
 export type RoomPlayMode = 'in_person' | 'remote';
 
@@ -47,6 +65,7 @@ export type NightRoleStepId =
   | 'muter'
   | 'spy'
   | 'serial_killer'
+  | 'sniper'
   | 'doctor'
   | 'bodyguard'
   | 'detective'
@@ -68,9 +87,12 @@ export interface TvPublicPlayer {
   id: string;
   seatNumber: number;
   name: string;
+  avatarId?: string;
   isAlive: boolean;
   isSilenced: boolean;
   isConnected: boolean;
+  mayorRevealed?: boolean;
+  ghostVoteUsed?: boolean;
   voteCount: number;
   revealedRole?: RoleId;
   revealedLastWill?: string;
@@ -95,20 +117,28 @@ export interface PublicTvState {
   discussionEndsAt: number | null;
   defenseTimer: DefenseTimerState | null;
   activeChaosEvent: ChaosEvent | null;
+  dawnNewspaper?: DawnHeadlineInfo | null;
   dawnSummaryLines: string[];
   dawnKilledWills: { name: string; will: string }[];
   voteSummaryLine: string | null;
   winner: WinnerInfo | null;
   awards: TvAwardEntry[];
+  /** STRICTLY populated ONLY when stage === 'gameover' */
+  gameTimeline?: RoundLog[];
+  sessionRoundsCompleted?: number;
+  sessionHighlights?: SessionHonorHighlight[];
 }
 
 export interface PublicPlayerView {
   id: string;
   seatNumber: number;
   name: string;
+  avatarId?: string;
   alive: boolean;
   isHost: boolean;
   connected: boolean;
+  mayorRevealed?: boolean;
+  ghostVoteUsed?: boolean;
   eliminatedRound?: number;
   eliminationOrder?: number;
   profileId?: string;
@@ -168,13 +198,18 @@ export interface RoomPublicSnapshot {
   readyPlayerIds: string[];
   history: RoundLog[];
   winner: WinnerInfo | null;
+  sessionRoundsCompleted?: number;
+  sessionHighlights?: SessionHonorHighlight[];
 }
 
 /** Messages sent from Client -> Host */
 export type ClientToHostMsg =
-  | { type: 'join'; name: string; reconnectPlayerId?: string; profileId?: string }
+  | { type: 'join'; name: string; reconnectPlayerId?: string; profileId?: string; avatarId?: string }
   | { type: 'JOIN_AS_TV'; tvId?: string }
   | { type: 'NARRATOR_ENDED'; clipId?: string; requestId?: string }
+  | { type: 'select_avatar'; avatarId: string }
+  | { type: 'mayor_reveal' }
+  | { type: 'send_reaction'; reactionId: LiveReactionId }
   | { type: 'ready_role' }
   | {
       type: 'night_action';
@@ -220,6 +255,8 @@ export type HostToClientMsg =
       timestamp: number;
     }
   | { type: 'NARRATOR_STOP' }
+  | { type: 'TV_REACTION'; reaction: LiveReactionEvent }
+  | { type: 'MAYOR_REVEALED_EVENT'; playerId: string; playerName: string }
   | { type: 'chat_msg'; message: RoomChatMessage }
   | {
       type: 'chat_history';

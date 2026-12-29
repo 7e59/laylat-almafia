@@ -5,6 +5,7 @@ import {
   createEmptyNightActions,
   createInitialGameState,
   getAlivePlayers,
+  getEffectiveVoteWeight,
   resolveDayVotes,
   resolveHunterRevenge,
   resolveNightPhase,
@@ -429,7 +430,7 @@ export const App: React.FC = () => {
     setGame((prev) => {
       const alive = getAlivePlayers(prev.players);
       const voter = alive[prev.currentTurnIndex];
-      const weight = voter.role === 'mayor' ? 2 : 1;
+      const weight = getEffectiveVoteWeight(voter);
       const nextVotes = [
         ...prev.dayVotes,
         { voterId: voter.id, targetId, weight },

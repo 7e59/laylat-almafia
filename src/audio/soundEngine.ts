@@ -79,7 +79,7 @@ export function setAmbienceEnabled(enabled: boolean): void {
 }
 
 export function triggerHaptic(
-  level: 'light' | 'medium' | 'success' | 'warning' = 'light'
+  level: 'light' | 'medium' | 'heavy' | 'success' | 'warning' = 'light'
 ): void {
   if (!isHapticsEnabled()) return;
   try {
@@ -87,6 +87,8 @@ export function triggerHaptic(
       Haptics.impact({ style: ImpactStyle.Light }).catch(() => fallbackVibrate(12));
     } else if (level === 'medium') {
       Haptics.impact({ style: ImpactStyle.Medium }).catch(() => fallbackVibrate(22));
+    } else if (level === 'heavy') {
+      Haptics.impact({ style: ImpactStyle.Heavy }).catch(() => fallbackVibrate(42));
     } else if (level === 'success') {
       Haptics.notification({ type: NotificationType.Success }).catch(() =>
         fallbackVibrate([16, 32, 24])
@@ -97,7 +99,25 @@ export function triggerHaptic(
       );
     }
   } catch {
-    fallbackVibrate(level === 'light' ? 12 : 22);
+    fallbackVibrate(level === 'heavy' ? 42 : level === 'light' ? 12 : 22);
+  }
+}
+
+/**
+ * Double-pulse heartbeat haptic for night turn start or 20s defense timer start.
+ */
+export function triggerHeartbeatHaptic(): void {
+  if (!isHapticsEnabled()) return;
+  try {
+    Haptics.impact({ style: ImpactStyle.Medium })
+      .then(() => {
+        window.setTimeout(() => {
+          Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+        }, 140);
+      })
+      .catch(() => fallbackVibrate([28, 120, 18]));
+  } catch {
+    fallbackVibrate([28, 120, 18]);
   }
 }
 
@@ -157,6 +177,42 @@ export function playConfirm(): void {
 export function playCountdownTick(): void {
   triggerHaptic('light');
   playTone(540, 55, 'sine', 0.045, 0);
+}
+
+/**
+ * Accelerating noir heartbeat/clock pulse for the final 10 seconds of Defense or Voting.
+ */
+export function playHeartbeatTick(remainingSec = 10): void {
+  if (!isAmbienceEnabled() || isSoundMuted()) return;
+  const urgency = Math.max(0, Math.min(1, (10 - remainingSec) / 9));
+  const peak = 0.055 + urgency * 0.045;
+  const secondDelay = Math.round(180 - urgency * 65);
+  playTone(62 + urgency * 14, 95, 'sine', peak, 0);
+  playTone(54 + urgency * 10, 80, 'sine', peak * 0.72, secondDelay);
+  playTone(760 + urgency * 140, 32, 'triangle', 0.02 + urgency * 0.015, 0);
+}
+
+/**
+ * Dramatic noir gavel + brass resonance for Mayor identity reveal & vote verdicts.
+ */
+export function playGavelReveal(): void {
+  triggerHaptic('heavy');
+  if (isSoundMuted()) return;
+  playNoirSwell([58.27, 87.31, 174.61], 680, 0.085, 360);
+  playTone(392, 220, 'triangle', 0.045, 70);
+}
+
+/**
+ * Subtle noir chime used when a newly added role has no studio MP3 clip yet.
+ */
+export function playNoirRoleCue(): void {
+  if (isSoundMuted()) return;
+  playNoirSwell([110.0, 164.81, 220.0], 520, 0.05, 420);
+}
+
+export function playReactionPop(): void {
+  triggerHaptic('light');
+  playTone(480, 55, 'sine', 0.032, 0);
 }
 
 function playNoirSwell(

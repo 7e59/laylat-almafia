@@ -572,6 +572,24 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
               <div className="rule-row">
                 <div className="stack-xs" style={{ gap: 2 }}>
+                  <span style={{ fontWeight: 500 }}>صوت الشبح الأخير (Ghost Vote)</span>
+                  <span className="text-muted">
+                    يمنح كل لاعب مُقصى حق التصويت مرة واحدة فقط طوال ما تبقى من الجيم
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.ghostVoteEnabled}
+                  className={`switch ${settings.ghostVoteEnabled ? 'checked' : ''}`}
+                  onClick={() => update({ ghostVoteEnabled: !settings.ghostVoteEnabled })}
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+
+              <div className="rule-row">
+                <div className="stack-xs" style={{ gap: 2 }}>
                   <span style={{ fontWeight: 500 }}>وضع الفوضى (أحداث عشوائية)</span>
                   <span className="text-muted">
                     أحداث مفاجئة في بداية بعض الأيام (صوت من القبر، محاكمة سريعة، ليلة هادئة)

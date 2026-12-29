@@ -279,6 +279,15 @@ export const RoleCrest: React.FC<{ role: RoleId; size?: number }> = ({
           <path d="M3 18h18M3 21h18" />
         </svg>
       );
+    case 'sniper':
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+          <circle cx="12" cy="12" r="0.9" fill="currentColor" stroke="none" />
+        </svg>
+      );
     case 'lovers':
       return (
         <svg {...props}>

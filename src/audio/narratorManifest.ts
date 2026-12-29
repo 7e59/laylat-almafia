@@ -13,6 +13,8 @@ export type NarratorClipId =
   | 'spy_sleep'
   | 'serial_killer_wake'
   | 'serial_killer_sleep'
+  | 'sniper_wake'
+  | 'sniper_sleep'
   | 'doctor_wake'
   | 'doctor_sleep'
   | 'bodyguard_wake'
@@ -123,6 +125,16 @@ export const NARRATOR_MANIFEST: Record<NarratorClipId, NarratorManifestEntry> = 
     file: 'audio/narrator/serial_killer_sleep.mp3',
     legacyFile: 'audio/gulf/serial_killer_sleep.mp3',
     scriptTashkeel: 'القَاتِلُ المُتَسَلْسِلُ... اخْتَفِ فِي الظَّلَامِ... وَأَغْمِضْ عَيْنَيْكَ.',
+  },
+  sniper_wake: {
+    id: 'sniper_wake',
+    file: 'audio/narrator/sniper_wake.mp3',
+    scriptTashkeel: 'القَنَّاصُ... افْتَحْ عَيْنَيْكَ... هَلْ سَتُطْلِقُ رَصَاصَتَكَ الوَحِيدَةَ هَذِهِ اللَّيْلَةَ؟',
+  },
+  sniper_sleep: {
+    id: 'sniper_sleep',
+    file: 'audio/narrator/sniper_sleep.mp3',
+    scriptTashkeel: 'القَنَّاصُ... أَغْمِضْ عَيْنَيْكَ.',
   },
   doctor_wake: {
     id: 'doctor_wake',

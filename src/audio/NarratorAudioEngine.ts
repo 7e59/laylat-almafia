@@ -1,6 +1,6 @@
 import { APP_CONFIG } from '../config/app';
 import { NARRATOR_MANIFEST, type NarratorClipId } from './narratorManifest';
-import { duckNightAmbience, isSoundMuted } from './soundEngine';
+import { duckNightAmbience, isSoundMuted, playNoirRoleCue } from './soundEngine';
 
 /**
  * NarratorAudioEngine
@@ -184,6 +184,12 @@ export class NarratorAudioEngine {
         u.onerror = () => resolve();
         window.speechSynthesis.speak(u);
       });
+      return this.playSeq === mySeq;
+    }
+    // 4. Graceful noir chime fallback (never stalls or breaks queue for new roles without MP3)
+    if (this.playSeq === mySeq) {
+      playNoirRoleCue();
+      await new Promise<void>((r) => setTimeout(r, 650));
       return this.playSeq === mySeq;
     }
     return false;

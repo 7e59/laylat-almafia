@@ -1414,4 +1414,240 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
     });
     expect(voteResultTv.players.find((p) => p.id === 'p_2')?.voteCount).toBe(1);
   });
+
+  it('صوت الشبح الأخير (Ghost Vote): يُستخدم مرة واحدة فقط ولا يُعاد استخدامه في جولات لاحقة', async () => {
+    const { canPlayerCastGhostVote } = await import('./gameEngine');
+    const state = createInitialGameState({
+      ...createDefaultSettings(),
+      ghostVoteEnabled: true,
+    });
+    state.players = [
+      { id: 'p_1', seatNumber: 1, name: 'الشبح', role: 'citizen', alive: false, ghostVoteUsed: false },
+      { id: 'p_2', seatNumber: 2, name: 'مافيا', role: 'mafia', alive: true },
+      { id: 'p_3', seatNumber: 3, name: 'مواطن 1', role: 'citizen', alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'مواطن 2', role: 'citizen', alive: true },
+    ];
+
+    expect(canPlayerCastGhostVote(state.players[0], state.settings)).toBe(true);
+
+    // Round 1: Ghost breaks tie against p_2
+    const r1 = resolveDayVotes(state, [
+      { voterId: 'p_2', targetId: 'p_3', weight: 1 },
+      { voterId: 'p_3', targetId: 'p_2', weight: 1 },
+      { voterId: 'p_4', targetId: null, weight: 1 },
+      { voterId: 'p_1', targetId: 'p_2', weight: 1, isGhostVote: true },
+    ]);
+    expect(r1.outcome.eliminatedPlayerId).toBe('p_2');
+    const ghostAfter = r1.players.find((p) => p.id === 'p_1');
+    expect(ghostAfter?.ghostVoteUsed).toBe(true);
+    expect(canPlayerCastGhostVote(ghostAfter, state.settings)).toBe(false);
+
+    // Round 2: Attempting a second Ghost Vote is ignored completely
+    const r2 = resolveDayVotes(
+      { ...state, players: r1.players, round: 2 },
+      [
+        { voterId: 'p_3', targetId: null, weight: 1 },
+        { voterId: 'p_4', targetId: null, weight: 1 },
+        { voterId: 'p_1', targetId: 'p_3', weight: 1, isGhostVote: true },
+      ]
+    );
+    expect(r2.outcome.tally['p_3']).toBeUndefined();
+  });
+
+  it('شروط فوز المهرّج (Jester): يفوز فوراً بالإعدام النهاري فقط، ولا يفوز إذا قُتل ليلاً', () => {
+    const state = createInitialGameState();
+    state.players = [
+      { id: 'p_1', seatNumber: 1, name: 'المهرج', role: 'jester', alive: true },
+      { id: 'p_2', seatNumber: 2, name: 'مافيا', role: 'mafia', alive: true },
+      { id: 'p_3', seatNumber: 3, name: 'مواطن 1', role: 'citizen', alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'مواطن 2', role: 'citizen', alive: true },
+    ];
+
+    // Killed at night -> does NOT win
+    const nightRes = resolveNightPhase({
+      ...state,
+      nightActions: { mafiaTargets: ['p_1'] },
+    });
+    expect(nightRes.players.find((p) => p.id === 'p_1')?.alive).toBe(false);
+    expect(nightRes.winner).toBeNull();
+
+    // Eliminated by day vote -> wins immediately!
+    const dayRes = resolveDayVotes(state, [
+      { voterId: 'p_2', targetId: 'p_1', weight: 1 },
+      { voterId: 'p_3', targetId: 'p_1', weight: 1 },
+      { voterId: 'p_4', targetId: 'p_2', weight: 1 },
+      { voterId: 'p_1', targetId: null, weight: 1 },
+    ]);
+    expect(dayRes.winner?.type).toBe('jester');
+    expect(dayRes.winner?.winnerPlayerIds).toEqual(['p_1']);
+  });
+
+  it('منطق القنّاص (Sniper): إصابة مافيا تنجح وتبقيه حياً، إصابة بريء تُقصي الاثنين ندماً، ورصاصة واحدة فقط', async () => {
+    const { canPlayerPerformNightStep } = await import('./gameEngine');
+    const baseState = createInitialGameState();
+    baseState.players = [
+      { id: 'p_1', seatNumber: 1, name: 'القناص', role: 'sniper', alive: true },
+      { id: 'p_2', seatNumber: 2, name: 'مافيا', role: 'mafia', alive: true },
+      { id: 'p_3', seatNumber: 3, name: 'مواطن', role: 'citizen', alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'طبيب', role: 'doctor', alive: true },
+    ];
+
+    // 1. Hits Mafia -> Mafia eliminated, Sniper survives & bullet consumed
+    const hitMafia = resolveNightPhase({
+      ...baseState,
+      nightActions: { mafiaTargets: [], sniperTargetId: 'p_2' },
+    });
+    expect(hitMafia.players.find((p) => p.id === 'p_2')?.alive).toBe(false);
+    expect(hitMafia.players.find((p) => p.id === 'p_1')?.alive).toBe(true);
+    expect(hitMafia.players.find((p) => p.id === 'p_1')?.sniperShotUsed).toBe(true);
+    expect(
+      canPlayerPerformNightStep(hitMafia.players.find((p) => p.id === 'p_1'), 'sniper')
+    ).toBe(false);
+
+    // 2. Hits Citizen -> BOTH Citizen and Sniper eliminated same night (regret)
+    const hitInnocent = resolveNightPhase({
+      ...baseState,
+      nightActions: { mafiaTargets: [], sniperTargetId: 'p_3' },
+    });
+    expect(hitInnocent.players.find((p) => p.id === 'p_3')?.alive).toBe(false);
+    expect(hitInnocent.players.find((p) => p.id === 'p_1')?.alive).toBe(false);
+    expect(hitInnocent.outcome.sniperRegretId).toBe('p_1');
+  });
+
+  it('كشف العمدة (Mayor Reveal): صوته 1 قبل الكشف ويصبح 2 بعد كشف هويته مرة واحدة', async () => {
+    const { getEffectiveVoteWeight, revealMayorIdentity } = await import('./gameEngine');
+    const state = createInitialGameState();
+    state.players = [
+      { id: 'p_1', seatNumber: 1, name: 'العمدة', role: 'mayor', alive: true },
+      { id: 'p_2', seatNumber: 2, name: 'مافيا', role: 'mafia', alive: true },
+      { id: 'p_3', seatNumber: 3, name: 'مواطن 1', role: 'citizen', alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'مواطن 2', role: 'citizen', alive: true },
+    ];
+
+    expect(getEffectiveVoteWeight(state.players[0])).toBe(1);
+    const rev = revealMayorIdentity(state.players, 'p_1');
+    expect(rev.revealed).toBe(true);
+    expect(rev.timelineEvent).toContain('كشف العمدة هويته');
+    expect(getEffectiveVoteWeight(rev.players[0])).toBe(2);
+
+    // Second reveal is a no-op
+    expect(revealMayorIdentity(rev.players, 'p_1').revealed).toBe(false);
+
+    // Mayor's revealed vote (weight 2) beats single vote against p_3
+    const voteRes = resolveDayVotes({ ...state, players: rev.players }, [
+      { voterId: 'p_1', targetId: 'p_2', weight: getEffectiveVoteWeight(rev.players[0]) },
+      { voterId: 'p_2', targetId: 'p_3', weight: 1 },
+      { voterId: 'p_3', targetId: 'p_4', weight: 1 },
+      { voterId: 'p_4', targetId: null, weight: 1 },
+    ]);
+    expect(voteRes.outcome.tally['p_2']).toBe(2);
+    expect(voteRes.outcome.eliminatedPlayerId).toBe('p_2');
+  });
+
+  it('عزل PUBLIC_TV_STATE: لا يُسرَّب gameTimeline ولا أدوار المهرج والقناص والعمدة غير المكشوف قبل النهاية', async () => {
+    const { buildPublicTvState } = await import('../services/roomComms');
+    const fullPlayers = [
+      { id: 'p_1', seatNumber: 1, name: 'قناص', role: 'sniper' as const, alive: true },
+      { id: 'p_2', seatNumber: 2, name: 'عمدة', role: 'mayor' as const, alive: true, mayorRevealed: false },
+      { id: 'p_3', seatNumber: 3, name: 'مهرج', role: 'jester' as const, alive: true },
+      { id: 'p_4', seatNumber: 4, name: 'مافيا', role: 'mafia' as const, alive: true },
+    ];
+    const secretHistory = [{ round: 1, events: ['أقصت المافيا سارة'] }];
+    const midSnap = {
+      roomCode: '7777',
+      playMode: 'in_person' as const,
+      nightStepTimeoutSec: 30,
+      nightStepEndsAt: null,
+      stage: 'discussion' as const,
+      round: 1,
+      settings: createDefaultSettings(),
+      players: fullPlayers.map((p) => ({
+        id: p.id,
+        seatNumber: p.seatNumber,
+        name: p.name,
+        alive: p.alive,
+        isHost: p.id === 'p_1',
+        connected: true,
+        mayorRevealed: p.mayorRevealed,
+        revealedRole: undefined,
+      })),
+      activeNightStep: null,
+      narratorCaption: '',
+      discussionEndsAt: null,
+      defenseTimer: null,
+      activeChaosEvent: null,
+      lastDoctorTargetId: null,
+      lastMutedTargetId: null,
+      mutedPlayerIdToday: null,
+      runoffCandidateIds: null,
+      lastNightOutcome: null,
+      lastVoteOutcome: null,
+      pendingHunterId: null,
+      votedPlayerIds: [],
+      readyPlayerIds: [],
+      history: secretHistory,
+      winner: null,
+    };
+
+    const midTv = buildPublicTvState({
+      snapshot: midSnap,
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=7777',
+      fullPlayersForGameOver: fullPlayers,
+    });
+    expect(midTv.gameTimeline).toBeUndefined();
+    expect(midTv.players.every((p) => p.revealedRole === undefined)).toBe(true);
+
+    const endTv = buildPublicTvState({
+      snapshot: {
+        ...midSnap,
+        stage: 'game_over',
+        winner: {
+          type: 'citizens',
+          title: 'فاز فريق المواطنين',
+          reason: 'تم القضاء على المافيا',
+          winnerPlayerIds: ['p_1', 'p_2'],
+        },
+      },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=7777',
+      fullPlayersForGameOver: fullPlayers,
+    });
+    expect(endTv.gameTimeline).toEqual(secretHistory);
+    expect(endTv.players.find((p) => p.id === 'p_1')?.revealedRole).toBe('sniper');
+    expect(endTv.players.find((p) => p.id === 'p_3')?.revealedRole).toBe('jester');
+  });
+
+  it('لوحة شرف السهرة (Session Leaderboard): تتراكم إحصائيات الانتصارات والمافيا والنجاة والظلم عبر الجولات', async () => {
+    const {
+      computeSessionHighlights,
+      createEmptySessionLeaderboard,
+      recordRoundInSessionLeaderboard,
+    } = await import('../services/sessionLeaderboard');
+
+    let board = createEmptySessionLeaderboard();
+    const round1Players = [
+      { id: 'p_1', seatNumber: 1, name: 'خالد', role: 'mafia' as const, alive: true },
+      { id: 'p_2', seatNumber: 2, name: 'سارة', role: 'citizen' as const, alive: false, eliminatedReason: 'day_vote' as const },
+    ];
+    board = recordRoundInSessionLeaderboard(board, {
+      players: round1Players,
+      winner: { type: 'mafia', title: 'فاز المافيا', reason: '', winnerPlayerIds: ['p_1'] },
+      accurateGuessCounts: { p_2: 2 },
+    });
+    board = recordRoundInSessionLeaderboard(board, {
+      players: round1Players,
+      winner: { type: 'mafia', title: 'فاز المافيا', reason: '', winnerPlayerIds: ['p_1'] },
+    });
+
+    expect(board.roundsCompleted).toBe(2);
+    expect(board.players['خالد'].wins).toBe(2);
+    expect(board.players['خالد'].mafiaWins).toBe(2);
+    expect(board.players['خالد'].survivals).toBe(2);
+    expect(board.players['سارة'].unjustEliminations).toBe(2);
+    expect(board.players['سارة'].accurateGuesses).toBe(2);
+
+    const highlights = computeSessionHighlights(board);
+    expect(highlights.some((h) => h.title === 'الأكثر فوزاً' && h.playerName === 'خالد')).toBe(true);
+    expect(highlights.some((h) => h.title === 'أكثر من أُعدم ظلماً' && h.playerName === 'سارة')).toBe(true);
+    expect(highlights.some((h) => h.title === 'أدق مخمّن' && h.playerName === 'سارة')).toBe(true);
+  });
 });

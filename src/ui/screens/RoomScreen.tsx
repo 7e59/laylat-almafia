@@ -9,20 +9,25 @@ import {
   type NarratorClipId,
 } from '../../audio/narrator';
 import {
-  isSoundMuted,
   playAlert,
   playConfirm,
   playCountdownTick,
+  playGavelReveal,
   playMorning,
+  playReactionPop,
   playVictory,
   setSoundMuted,
   startNightAmbience,
   stopNightAmbience,
+  triggerHaptic,
+  triggerHeartbeatHaptic,
+  isSoundMuted,
 } from '../../audio/soundEngine';
 import { computeRoundAwards } from '../../engine/awards';
 import {
   assignPlayers,
   buildPrivateRoleForPlayer,
+  canPlayerCastGhostVote,
   canPlayerPerformNightStep,
   checkTeamWinner,
   computeAutoBalancedSettings,
@@ -31,6 +36,7 @@ import {
   createEmptyNightActions,
   GAME_PRESETS,
   getAlivePlayers,
+  getEffectiveVoteWeight,
   getMaxMafiaForPlayers,
   getPublicRevealedRole,
   getRoleMinPlayers,
@@ -40,6 +46,7 @@ import {
   resolveDayVotes,
   resolveHunterRevenge,
   resolveNightPhase,
+  revealMayorIdentity,
   sanitizeNightActionTargets,
   sanitizeSettings,
 } from '../../engine/gameEngine';
@@ -72,6 +79,8 @@ import type {
   DefenseTimerState,
   GhostRoleEntry,
   HostToClientMsg,
+  LiveReactionEvent,
+  LiveReactionId,
   MafiaDraftMap,
   NightRoleStepId,
   PrivateRolePayload,
@@ -81,6 +90,16 @@ import type {
   RoomPlayMode,
   RoomPublicSnapshot,
 } from '../../network/roomProtocol';
+import { LIVE_REACTION_LABELS } from '../../network/roomProtocol';
+import {
+  computeSessionHighlights,
+  createEmptySessionLeaderboard,
+  recordRoundInSessionLeaderboard,
+  type SessionLeaderboardState,
+} from '../../services/sessionLeaderboard';
+import { buildDawnNewspaperHeadline } from '../../utils/dawnNewspaper';
+import { HoldToPeekCard } from '../components/HoldToPeekCard';
+import { getDefaultAvatarId, NOIR_AVATARS, NoirAvatar } from '../icons/NoirAvatars';
 import { GhostPanel } from '../components/GhostPanel';
 import { FriendsPanel } from '../components/FriendsPanel';
 import { InviteBanner } from '../components/InviteBanner';
@@ -222,6 +241,7 @@ interface HostPeerRecord {
   peerId: string; // 'HOST' for host self
   playerId: string;
   name: string;
+  avatarId?: string;
   connected: boolean;
   profileId?: string;
   lastSeen?: number;
@@ -399,7 +419,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const [lastWillSavedToast, setLastWillSavedToast] = useState(false);
   const [tvModeOpen, setTvModeOpen] = useState(false);
   const [privacyShieldOpen, setPrivacyShieldOpen] = useState(false);
-  const [roleTipOpen, setRoleTipOpen] = useState(false);
   const [nightDecoyGuesses, setNightDecoyGuesses] = useState<Record<number, string>>({});
   const [hostMigrationNotice, setHostMigrationNotice] = useState<string | null>(null);
   const [timelineOpen, setTimelineOpen] = useState(false);
@@ -451,6 +470,25 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const autoTvJoinedRef = useRef(false);
   const tvAudioQueueRef = useRef<SequentialTvAudioQueue>(new SequentialTvAudioQueue());
   const tvNarratorWaitersRef = useRef<Map<string, () => void>>(new Map());
+
+  // v3.0.0 Cinema Upgrades: Avatars, Live Reactions, Mayor Reveal Banner & Session Leaderboard
+  const [myAvatarId, setMyAvatarId] = useState<string>(() => getDefaultAvatarId(0));
+  const [liveReactions, setLiveReactions] = useState<LiveReactionEvent[]>([]);
+  const [reactionCooldownUntil, setReactionCooldownUntil] = useState(0);
+  const [mayorBanner, setMayorBanner] = useState<string | null>(null);
+  const sessionLeaderboardRef = useRef<SessionLeaderboardState>(createEmptySessionLeaderboard());
+  const recordedGameOverKeyRef = useRef<string | null>(null);
+  const reactionCooldownMapRef = useRef<Map<string, number>>(new Map());
+  const prevAliveForHapticRef = useRef<boolean | null>(null);
+  const prevMyNightTurnRef = useRef<boolean>(false);
+  const prevDefenseMeRef = useRef<boolean>(false);
+
+  const pushLocalLiveReaction = (reaction: LiveReactionEvent) => {
+    setLiveReactions((prev) => [...prev.slice(-10), reaction]);
+    window.setTimeout(() => {
+      setLiveReactions((prev) => prev.filter((r) => r.id !== reaction.id));
+    }, 3800);
+  };
 
   // Controllers & Host authoritative refs
   const hostCtrlRef = useRef<HostRoomController | null>(null);
@@ -830,6 +868,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             id: p.playerId,
             seatNumber: idx + 1,
             name: p.name,
+            avatarId: p.avatarId ?? getDefaultAvatarId(idx),
             alive: true,
             isHost: p.peerId === 'HOST',
             connected: p.connected,
@@ -841,9 +880,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               id: p.id,
               seatNumber: p.seatNumber,
               name: p.name,
+              avatarId: p.avatarId ?? peer?.avatarId ?? getDefaultAvatarId(p.seatNumber - 1),
               alive: p.alive,
               isHost: peer?.peerId === 'HOST',
               connected: peer?.connected ?? false,
+              mayorRevealed: p.mayorRevealed,
+              ghostVoteUsed: p.ghostVoteUsed,
               profileId: peer?.profileId,
               eliminatedRound: p.eliminatedRound,
               eliminationOrder: p.eliminationOrder,
@@ -855,6 +897,24 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               revealedLastWill: !p.alive && p.lastWill ? p.lastWill : undefined,
             };
           });
+
+    if (isGameOver && hs.winner) {
+      const key = `${hs.roomCode}_${hs.round}_${hs.winner.type}_${hs.players.length}`;
+      if (recordedGameOverKeyRef.current !== key) {
+        recordedGameOverKeyRef.current = key;
+        sessionLeaderboardRef.current = recordRoundInSessionLeaderboard(
+          sessionLeaderboardRef.current,
+          {
+            players: hs.players,
+            winner: hs.winner,
+          }
+        );
+      }
+    } else if (hs.stage === 'role_reveal') {
+      recordedGameOverKeyRef.current = null;
+    }
+
+    const sessionHighlights = computeSessionHighlights(sessionLeaderboardRef.current);
 
     return {
       roomCode: hs.roomCode,
@@ -881,6 +941,8 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       readyPlayerIds: Array.from(hs.readyPlayerIds),
       history: hs.history,
       winner: hs.winner,
+      sessionRoundsCompleted: sessionLeaderboardRef.current.roundsCompleted,
+      sessionHighlights,
     };
   };
 
@@ -1172,6 +1234,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     if (activeRoles.has('muter')) steps.push('muter');
     if (activeRoles.has('spy')) steps.push('spy');
     if (activeRoles.has('serial_killer')) steps.push('serial_killer');
+    const aliveSniper = getAlivePlayers(players).find(
+      (p) => p.role === 'sniper' && !p.sniperShotUsed
+    );
+    if (aliveSniper) steps.push('sniper');
     if (activeRoles.has('doctor')) steps.push('doctor');
     if (activeRoles.has('bodyguard')) steps.push('bodyguard');
     if (activeRoles.has('detective')) steps.push('detective');
@@ -1182,6 +1248,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const hasAliveActorForStep = (players: Player[], step: NightRoleStepId): boolean => {
     const alive = getAlivePlayers(players);
     if (step === 'mafia') return alive.some((p) => p.role === 'mafia' || p.role === 'godfather');
+    if (step === 'sniper') return alive.some((p) => p.role === 'sniper' && !p.sniperShotUsed);
     return alive.some((p) => p.role === step);
   };
 
@@ -1389,6 +1456,72 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const handleHostActionFromPlayer = (playerId: string, msg: ClientToHostMsg) => {
     const hs = hostStateRef.current;
 
+    if (msg.type === 'select_avatar') {
+      const valid = NOIR_AVATARS.some((a) => a.id === msg.avatarId);
+      if (!valid) return;
+      const peer = hs.peers.find((x) => x.playerId === playerId);
+      if (peer) peer.avatarId = msg.avatarId;
+      const player = hs.players.find((x) => x.id === playerId);
+      if (player) player.avatarId = msg.avatarId;
+      broadcastState();
+      return;
+    }
+
+    if (msg.type === 'mayor_reveal' && (hs.stage === 'discussion' || hs.stage === 'voting')) {
+      const res = revealMayorIdentity(hs.players, playerId);
+      if (!res.revealed) return;
+      hs.players = res.players;
+      const mayor = hs.players.find((p) => p.id === playerId);
+      if (res.timelineEvent) {
+        hs.history = appendRoundLog(hs.history, hs.round, [res.timelineEvent]);
+        pushGhostFeed(res.timelineEvent);
+      }
+      if (mayor) {
+        playGavelReveal();
+        setMayorBanner(`كشف ${mayor.name} هويته كعمدة للمدينة — صوته يُحسب بصوتين!`);
+        window.setTimeout(() => setMayorBanner(null), 5000);
+        const evt: HostToClientMsg = {
+          type: 'MAYOR_REVEALED_EVENT',
+          playerId: mayor.id,
+          playerName: mayor.name,
+        };
+        for (const p of hs.peers) {
+          if (p.peerId !== 'HOST' && p.connected) {
+            hostCtrlRef.current?.sendTo(p.peerId, evt);
+          }
+        }
+        for (const tv of hs.tvDisplays) {
+          if (tv.connected) {
+            hostCtrlRef.current?.sendTo(tv.peerId, evt);
+          }
+        }
+      }
+      broadcastState();
+      return;
+    }
+
+    if (msg.type === 'send_reaction' && hs.stage === 'discussion') {
+      const label = LIVE_REACTION_LABELS[msg.reactionId];
+      if (!label) return;
+      const now = Date.now();
+      const prevAt = reactionCooldownMapRef.current.get(playerId) ?? 0;
+      if (now - prevAt < 2800) return;
+      reactionCooldownMapRef.current.set(playerId, now);
+      const reaction: LiveReactionEvent = {
+        id: `rx_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        reactionId: msg.reactionId,
+        label,
+        timestamp: now,
+      };
+      pushLocalLiveReaction(reaction);
+      for (const tv of hs.tvDisplays) {
+        if (tv.connected) {
+          hostCtrlRef.current?.sendTo(tv.peerId, { type: 'TV_REACTION', reaction });
+        }
+      }
+      return;
+    }
+
     if (msg.type === 'set_last_will') {
       const player = hs.players.find((p) => p.id === playerId && p.alive);
       if (player) {
@@ -1521,7 +1654,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         alivePlayerIds: aliveIds,
         mafiaPlayerIds: mafiaIds,
       });
-      if (safeTargets.length === 0) return;
+      if (safeTargets.length === 0 && msg.step !== 'sniper') return;
 
       const targetNames = (ids: string[]) =>
         ids
@@ -1544,6 +1677,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
       } else if (msg.step === 'serial_killer') {
         hs.nightActions.serialKillerTargetId = safeTargets[0];
         pushGhostFeed(`القاتل المتسلسل استهدف: ${targetNames([safeTargets[0]])}`);
+      } else if (msg.step === 'sniper') {
+        if (safeTargets.length > 0) {
+          hs.nightActions.sniperTargetId = safeTargets[0];
+          pushGhostFeed(`القنّاص استهدف: ${targetNames([safeTargets[0]])}`);
+        } else {
+          pushGhostFeed('احتفظ القنّاص برصاصته لهذه الليلة');
+        }
       } else if (msg.step === 'spy') {
         hs.nightActions.spyChoice = msg.spyChoice;
         if (msg.spyChoice === 'kill') {
@@ -1617,18 +1757,32 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     }
 
     if (msg.type === 'cast_vote' && hs.stage === 'voting') {
-      const voter = hs.players.find((p) => p.id === playerId && p.alive);
+      const voter = hs.players.find((p) => p.id === playerId);
       if (!voter) return;
       if (hs.votes.some((v) => v.voterId === playerId)) return;
+
+      if (!voter.alive) {
+        if (!canPlayerCastGhostVote(voter, hs.settings)) return;
+        hs.votes.push({
+          voterId: playerId,
+          targetId: msg.targetId,
+          weight: 1,
+          isGhostVote: true,
+        });
+        broadcastState();
+        return;
+      }
 
       hs.votes.push({
         voterId: playerId,
         targetId: msg.targetId,
-        weight: voter.role === 'mayor' ? 2 : 1,
+        weight: getEffectiveVoteWeight(voter),
+        isGhostVote: false,
       });
 
-      const aliveCount = getAlivePlayers(hs.players).length;
-      if (hs.votes.length < aliveCount) {
+      const aliveIds = new Set(getAlivePlayers(hs.players).map((p) => p.id));
+      const aliveVotedCount = hs.votes.filter((v) => aliveIds.has(v.voterId)).length;
+      if (aliveVotedCount < aliveIds.size) {
         broadcastState();
         return;
       }
@@ -2070,6 +2224,47 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     return () => window.clearInterval(id);
   }, [entryMode, Boolean(snapshot), myPlayerId]);
 
+  // Smart Haptics: heartbeat on night turn / 20s defense start, heavy on elimination
+  useEffect(() => {
+    if (!snapshot || !myPlayerId) return;
+    const me = snapshot.players.find((p) => p.id === myPlayerId);
+    if (me) {
+      if (prevAliveForHapticRef.current === true && !me.alive) {
+        triggerHaptic('heavy');
+      }
+      prevAliveForHapticRef.current = me.alive;
+    }
+    const isDefendingMe = Boolean(
+      snapshot.defenseTimer && snapshot.defenseTimer.playerId === myPlayerId
+    );
+    if (isDefendingMe && !prevDefenseMeRef.current) {
+      triggerHeartbeatHaptic();
+    }
+    prevDefenseMeRef.current = isDefendingMe;
+
+    const myNightTurn = Boolean(
+      snapshot.stage === 'night' &&
+        snapshot.activeNightStep &&
+        me?.alive &&
+        privateRole &&
+        canPlayerPerformNightStep(
+          { alive: me.alive, role: privateRole.role },
+          snapshot.activeNightStep
+        )
+    );
+    if (myNightTurn && !prevMyNightTurnRef.current) {
+      triggerHeartbeatHaptic();
+    }
+    prevMyNightTurnRef.current = myNightTurn;
+  }, [
+    snapshot?.stage,
+    snapshot?.activeNightStep,
+    snapshot?.defenseTimer?.playerId,
+    snapshot?.players,
+    myPlayerId,
+    privateRole?.role,
+  ]);
+
   const handleJoinGuest = (overrideCode?: string, overrideName?: string, reconnectId?: string) => {
     unlockNarratorAudio();
     const code = (overrideCode ?? joinCode).replace(/\D/g, '');
@@ -2320,6 +2515,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           } else if (msg.type === 'NARRATOR_STOP') {
             tvAudioQueueRef.current.clear();
             stopNarrator();
+          } else if (msg.type === 'TV_REACTION') {
+            pushLocalLiveReaction(msg.reaction);
+          } else if (msg.type === 'MAYOR_REVEALED_EVENT') {
+            playGavelReveal();
           } else if (msg.type === 'error') {
             setErrorMsg(msg.message);
           }
@@ -2777,6 +2976,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         tvState={standaloneTvState}
         qrDataUrl={standaloneTvQr}
         nowTs={nowTs}
+        liveReactions={liveReactions}
         isStandaloneTv
         tvMuted={standaloneTvMuted}
         onToggleTvMute={() => {
@@ -3148,6 +3348,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         snapshot={snapshot}
         qrDataUrl={qrDataUrl}
         nowTs={nowTs}
+        liveReactions={liveReactions}
         onCloseTvMode={() => setTvModeOpen(false)}
       />
     );
@@ -3482,46 +3683,85 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   );
 
   const quickRoleTooltipNode =
-    privateRole && myPublic?.alive ? (() => {
-      const r = ROLES[privateRole.role];
-      const winCond =
-        r.team === 'mafia'
-          ? 'تساوي عدد المافيا مع بقية الأحياء'
-          : r.team === 'citizens'
-          ? 'إقصاء كل المافيا والقاتل المتسلسل'
-          : r.id === 'jester'
-          ? 'إقصاؤك بالتصويت النهاري'
-          : r.id === 'serial_killer'
-          ? 'البقاء حياً وحدك حتى النهاية'
-          : 'تحقيق رهانك السري في الجولة';
-      return (
-        <div style={{ width: '100%' }}>
-          <button
-            type="button"
-            className="surface-card row-between"
-            style={{ width: '100%', padding: '10px 14px', textAlign: 'start' }}
-            onClick={() => setRoleTipOpen((v) => !v)}
-          >
-            <div className="row-center" style={{ gap: 8 }}>
-              <RoleCrest role={r.id} size={17} />
-              <span style={{ fontWeight: 600, fontSize: 14 }}>دورك: {r.name}</span>
-            </div>
-            <span className="text-muted" style={{ fontSize: 12 }}>
-              {roleTipOpen ? 'إخفاء التلميح' : 'تلميح سريع'}
+    privateRole && myPublic?.alive ? (
+      <HoldToPeekCard
+        roleId={privateRole.role}
+        playerName={myPublic.name}
+        teammates={privateRole.teammates}
+        loverPartnerName={privateRole.loverPartner?.name}
+        isSilencedToday={snapshot.mutedPlayerIdToday === myPublic.id}
+        isMayorRevealed={Boolean(myPublic.mayorRevealed)}
+        compact
+      />
+    ) : null;
+
+  const liveReactionsBarNode =
+    snapshot.stage === 'discussion' && myPublic ? (
+      <div className="surface-card stack-xs" style={{ padding: '10px 12px' }}>
+        <div className="row-between">
+          <span className="text-muted" style={{ fontSize: 12 }}>
+            رد فعل سريع لشاشة التلفزيون (مجهول الهوية)
+          </span>
+          {reactionCooldownUntil > nowTs && (
+            <span className="text-muted tabular" style={{ fontSize: 11.5 }}>
+              {Math.ceil((reactionCooldownUntil - nowTs) / 1000)}ث
             </span>
-          </button>
-          {roleTipOpen && (
-            <div
-              className="surface-card elevated stack-xs"
-              style={{ marginTop: 6, padding: '10px 14px', fontSize: 13, gap: 4 }}
-            >
-              <span className="text-secondary">القدرة: {r.shortDesc}</span>
-              <span className="text-muted">شرط الفوز: {winCond}</span>
-            </div>
           )}
         </div>
-      );
-    })() : null;
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
+          {(['suspect', 'acting', 'strong_defense', 'liar'] as LiveReactionId[]).map((rxId) => {
+            const cooling = reactionCooldownUntil > nowTs;
+            return (
+              <button
+                key={rxId}
+                type="button"
+                className="btn btn-secondary"
+                disabled={cooling}
+                style={{
+                  minHeight: 36,
+                  paddingInline: 6,
+                  fontSize: 12,
+                  borderColor: 'var(--brass-border)',
+                  opacity: cooling ? 0.55 : 1,
+                }}
+                onClick={() => {
+                  if (Date.now() < reactionCooldownUntil) return;
+                  playReactionPop();
+                  setReactionCooldownUntil(Date.now() + 3000);
+                  sendAction({ type: 'send_reaction', reactionId: rxId });
+                }}
+              >
+                {LIVE_REACTION_LABELS[rxId]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
+  const mayorRevealButtonNode =
+    privateRole?.role === 'mayor' &&
+    myPublic?.alive &&
+    !myPublic.mayorRevealed &&
+    (snapshot.stage === 'discussion' || snapshot.stage === 'voting') ? (
+      <button
+        type="button"
+        className="btn btn-secondary btn-full"
+        style={{
+          borderColor: 'var(--brass)',
+          color: 'var(--brass)',
+          background: 'rgba(202, 162, 74, 0.12)',
+          fontWeight: 600,
+        }}
+        onClick={() => {
+          playGavelReveal();
+          sendAction({ type: 'mayor_reveal' });
+        }}
+      >
+        <RoleCrest role="mayor" size={18} />
+        <span>كشف الهوية كعمدة (يُحسب صوتك بصوتين)</span>
+      </button>
+    ) : null;
 
   const hostManageModalNode =
     isHost && snapshot ? (
@@ -4305,6 +4545,25 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                   </div>
 
                   <div className="rule-row" style={{ padding: 12 }}>
+                    <span style={{ fontSize: 14 }}>صوت الشبح الأخير (مرة واحدة للمُقصى)</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={lobbySettings.ghostVoteEnabled}
+                      className={`switch ${
+                        lobbySettings.ghostVoteEnabled ? 'checked' : ''
+                      }`}
+                      onClick={() =>
+                        handleHostUpdateSettings({
+                          ghostVoteEnabled: !lobbySettings.ghostVoteEnabled,
+                        })
+                      }
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="rule-row" style={{ padding: 12 }}>
                     <span style={{ fontSize: 14 }}>كشف الأدوار للأشباح (الموتى)</span>
                     <button
                       type="button"
@@ -4376,6 +4635,76 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             )}
           </section>
 
+          {/* Noir Silhouette Avatar Picker */}
+          <section className="surface-card stack-xs" style={{ padding: 12 }}>
+            <span className="section-label" style={{ fontSize: 13 }}>
+              أيقونتك النوار في الجلسة
+            </span>
+            <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
+              {NOIR_AVATARS.map((av) => {
+                const selected = (myPublic?.avatarId ?? myAvatarId) === av.id;
+                return (
+                  <button
+                    key={av.id}
+                    type="button"
+                    className="noir-avatar-chip"
+                    title={av.label}
+                    aria-label={av.label}
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderColor: selected ? 'var(--brass)' : 'var(--border-subtle)',
+                      backgroundColor: selected ? 'var(--brass-soft)' : 'var(--bg-elevated)',
+                    }}
+                    onClick={() => {
+                      playConfirm();
+                      setMyAvatarId(av.id);
+                      sendAction({ type: 'select_avatar', avatarId: av.id });
+                    }}
+                  >
+                    <NoirAvatar avatarId={av.id} size={20} />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Session Leaderboard (Shown from Round 2+ in same room) */}
+          {(snapshot.sessionRoundsCompleted ?? 0) >= 1 &&
+            snapshot.sessionHighlights &&
+            snapshot.sessionHighlights.length > 0 && (
+              <section className="surface-card brass-tint stack-xs" style={{ padding: 12 }}>
+                <div className="row-between">
+                  <span className="section-label" style={{ color: 'var(--brass)', fontSize: 13.5 }}>
+                    لوحة شرف السهرة ({snapshot.sessionRoundsCompleted} جولات)
+                  </span>
+                  {isHost && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ minHeight: 28, paddingInline: 8, fontSize: 11.5 }}
+                      onClick={() => {
+                        sessionLeaderboardRef.current = createEmptySessionLeaderboard();
+                        broadcastState();
+                      }}
+                    >
+                      تصفير السهرة
+                    </button>
+                  )}
+                </div>
+                <div className="stack-xs" style={{ gap: 6 }}>
+                  {snapshot.sessionHighlights.map((h) => (
+                    <div key={h.title} className="row-between" style={{ fontSize: 13 }}>
+                      <span className="text-muted">{h.title}</span>
+                      <span style={{ fontWeight: 600 }}>
+                        <bdi>{h.playerName}</bdi> · <span className="text-secondary">{h.valueLabel}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
           <section className="stack-xs">
             <div className="row-between">
               <h2 className="section-label">اللاعبون المنضمون</h2>
@@ -4384,7 +4713,9 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             {snapshot.players.map((p) => (
               <div key={p.id} className="player-row">
                 <div className="player-row-start">
-                  <span className="seat-badge">{p.seatNumber}</span>
+                  <span className="noir-avatar-chip" style={{ width: 34, height: 34 }}>
+                    <NoirAvatar avatarId={p.avatarId} fallbackIndex={p.seatNumber - 1} size={19} />
+                  </span>
                   <span className="player-name">
                     <bdi>{p.name}</bdi>
                     {p.id === myPlayerId ? ' (أنت)' : ''}
@@ -4824,7 +5155,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                       })}
                   </div>
 
-                  <div className="screen-footer">
+                  <div className="screen-footer stack-xs">
                     <button
                       type="button"
                       className="btn btn-primary btn-full"
@@ -4845,8 +5176,31 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                         });
                       }}
                     >
-                      {nightSubmitting ? 'جاري التأكيد…' : 'تأكيد الاختيار'}
+                      {nightSubmitting
+                        ? 'جاري التأكيد…'
+                        : step === 'sniper'
+                        ? 'إطلاق الرصاصة الوحيدة'
+                        : 'تأكيد الاختيار'}
                     </button>
+                    {step === 'sniper' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-full"
+                        disabled={nightSubmitting}
+                        onClick={() => {
+                          if (nightSubmitting) return;
+                          setNightSubmitting(true);
+                          setSubmittedNightStep(activeStepKey);
+                          sendAction({
+                            type: 'night_action',
+                            step: 'sniper',
+                            targets: [],
+                          });
+                        }}
+                      >
+                        الاحتفاظ بالرصاصة لليلة أخرى
+                      </button>
+                    )}
                   </div>
                 </>
               )}
@@ -4877,13 +5231,32 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         />
         {connectionBannerNode}
         <main className="screen" style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}>
-          <div className="dossier-masthead">
-            <SunriseIcon size={16} />
-            <span>تقرير الفجر • الليلة {String(snapshot.round).padStart(2, '0')}</span>
-          </div>
-          <h1 className="dossier-headline">
-            {hasKills ? 'سقط ضحية قبل الشروق' : 'أشرقت الشمس بسلام'}
-          </h1>
+          {(() => {
+            const paper = buildDawnNewspaperHeadline(out);
+            return (
+              <article className="dawn-newspaper">
+                <div className="dawn-newspaper-masthead">
+                  <span className="row-center" style={{ gap: 6 }}>
+                    <SunriseIcon size={15} />
+                    <span>جريدة الفجر</span>
+                  </span>
+                  <span className="tabular">{paper.issueLabel}</span>
+                </div>
+                <h1 className="dawn-newspaper-headline">{paper.headline}</h1>
+                <p className="dawn-newspaper-sub">{paper.subheadline}</p>
+                <div className="dawn-newspaper-rule" />
+                <div className={`surface-card ${hasKills ? 'accent-tint' : 'success-tint'}`} style={{ width: '100%', padding: 18 }}>
+                  <div className="stack-xs">
+                    {out.summaryLines.map((line, i) => (
+                      <div key={i} className="heading-lg" style={{ fontSize: 18 }}>
+                        {line}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </article>
+            );
+          })()}
           {snapshot.activeChaosEvent && (
             <div className="surface-card brass-tint" style={{ width: '100%', padding: 14 }}>
               <div style={{ fontWeight: 600, fontSize: 15, color: 'var(--brass)' }}>
@@ -4894,15 +5267,6 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               </div>
             </div>
           )}
-          <div className={`surface-card ${hasKills ? 'accent-tint' : 'success-tint'}`} style={{ width: '100%', padding: 20 }}>
-            <div className="stack-xs">
-              {out.summaryLines.map((line, i) => (
-                <div key={i} className="heading-lg" style={{ fontSize: 19 }}>
-                  {line}
-                </div>
-              ))}
-            </div>
-          </div>
           {killedWithWills.length > 0 && (
             <div className="surface-card stack-xs" style={{ width: '100%', textAlign: 'start' }}>
               <span className="section-label" style={{ color: 'var(--brass)' }}>
@@ -5045,6 +5409,13 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               )}
             </div>
           )}
+          {mayorBanner && (
+            <div className="surface-card brass-tint" style={{ padding: '10px 14px', textAlign: 'center', fontWeight: 600, color: 'var(--brass)' }}>
+              {mayorBanner}
+            </div>
+          )}
+          {liveReactionsBarNode}
+          {mayorRevealButtonNode}
           {myPublic && !myPublic.alive ? (
             ghostPanelNode
           ) : (
@@ -5164,6 +5535,74 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         <main className="screen" style={{ paddingTop: 16 }}>
           {!myPublic.alive ? (
             <div className="stack-md">
+              {snapshot.settings.ghostVoteEnabled && (
+                <div className="surface-card brass-tint stack-xs" style={{ padding: 14 }}>
+                  <div className="row-between">
+                    <span style={{ fontWeight: 600, fontSize: 14.5, color: 'var(--brass)' }}>
+                      صوت الشبح الأخير
+                    </span>
+                    <span
+                      className={`team-tag ${
+                        myPublic.ghostVoteUsed || alreadyVoted ? 'neutral' : 'citizens'
+                      }`}
+                    >
+                      {myPublic.ghostVoteUsed || alreadyVoted
+                        ? 'تم استخدام صوت الشبح'
+                        : 'متاح مرة واحدة'}
+                    </span>
+                  </div>
+                  {!myPublic.ghostVoteUsed && !alreadyVoted ? (
+                    <>
+                      <p className="text-secondary" style={{ margin: 0, fontSize: 13 }}>
+                        يمكنك الإدلاء بصوت أخير مرة واحدة فقط طوال ما تبقى من الجيم
+                      </p>
+                      <div className="stack-xs">
+                        {aliveList
+                          .filter((p) =>
+                            snapshot.runoffCandidateIds
+                              ? snapshot.runoffCandidateIds.includes(p.id)
+                              : true
+                          )
+                          .map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              className={`player-row selectable ${
+                                voteSelection === p.id ? 'selected' : ''
+                              }`}
+                              onClick={() => setVoteSelection(p.id)}
+                            >
+                              <span className="player-name">
+                                <bdi>{p.name}</bdi>
+                              </span>
+                              {voteSelection === p.id && <CheckIcon size={18} />}
+                            </button>
+                          ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-full"
+                        disabled={!voteSelection || voteSelection === 'skip' || voteSubmitting}
+                        onClick={() => {
+                          if (!voteSelection || voteSelection === 'skip' || voteSubmitting) return;
+                          setVoteSubmitting(true);
+                          playConfirm();
+                          sendAction({
+                            type: 'cast_vote',
+                            targetId: voteSelection,
+                          });
+                        }}
+                      >
+                        {voteSubmitting ? 'جاري تسجيل صوت الشبح…' : 'استخدام صوت الشبح الأخير'}
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-muted" style={{ fontSize: 12.5 }}>
+                      لقد استخدمت صوت الشبح الخاص بك في هذا الجيم.
+                    </span>
+                  )}
+                </div>
+              )}
               {ghostPanelNode}
               {isHost && (
                 <button
@@ -5208,6 +5647,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             </div>
           ) : (
             <>
+              {mayorRevealButtonNode}
               {snapshot.runoffCandidateIds && (
                 <div className="surface-card brass-tint" style={{ padding: '8px 12px', fontSize: 13 }}>
                   جولة تصويت فاصلة بين المتعادلين فقط

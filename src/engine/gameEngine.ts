@@ -57,6 +57,7 @@ export function createDefaultSettings(): GameSettings {
       bodyguard: false,
       hunter: false,
       mayor: false,
+      sniper: false,
       lovers: false,
       godfather: false,
       spy: false,
@@ -77,6 +78,7 @@ export function createDefaultSettings(): GameSettings {
     votingMode: 'secret',
     chaosMode: false,
     ghostRevealEnabled: true,
+    ghostVoteEnabled: true,
     narratorStyle: 'cinematic',
     quickMode: false,
   };
@@ -84,9 +86,9 @@ export function createDefaultSettings(): GameSettings {
 
 export const GAME_PRESETS: GamePreset[] = [
   {
-    id: 'balanced',
-    label: 'كلاسيكي متوازن',
-    summary: 'مافيا + طبيب + محقق + مواطنون حسب عدد اللاعبين',
+    id: 'quick',
+    label: 'كلاسيك سريعة',
+    summary: 'مافيا + طبيب + محقق + عفوين بدون تعقيد',
     apply: (current) => {
       const n = Math.max(4, Math.min(20, current.playerCount));
       return sanitizeSettings({
@@ -106,8 +108,8 @@ export const GAME_PRESETS: GamePreset[] = [
   },
   {
     id: 'chaotic',
-    label: 'فوضى وضحك',
-    summary: 'تشمل المهرج + العفوين + أحداث عشوائية',
+    label: 'فوضى النوار',
+    summary: 'المهرّج + القنّاص + العمدة + العفوين وأحداث عشوائية',
     apply: (current) => {
       const n = Math.max(4, Math.min(20, current.playerCount));
       return sanitizeSettings({
@@ -122,15 +124,17 @@ export const GAME_PRESETS: GamePreset[] = [
           doctor: true,
           detective: n >= 6,
           jester: true,
-          lovers: n >= 6,
+          mayor: n >= 5,
+          sniper: n >= 6,
+          lovers: n >= 8,
         },
       });
     },
   },
   {
-    id: 'quick',
-    label: 'تكتيك عميق',
-    summary: 'تشمل العراب + المُخرِس + المحقق + الحارس والصياد',
+    id: 'balanced',
+    label: 'تحدي التحقيق',
+    summary: 'العراب + الجاسوس + المحقق + المُخرِس والحارس',
     apply: (current) => {
       const n = Math.max(4, Math.min(20, current.playerCount));
       return sanitizeSettings({
@@ -145,9 +149,10 @@ export const GAME_PRESETS: GamePreset[] = [
           doctor: true,
           detective: true,
           godfather: true,
-          muter: n >= 6,
+          spy: n >= 6,
+          muter: n >= 7,
           bodyguard: n >= 7,
-          hunter: n >= 8,
+          sniper: n >= 9,
         },
       });
     },
@@ -165,6 +170,7 @@ const NON_MAFIA_SPECIALS: SpecialRoleId[] = [
   'bodyguard',
   'hunter',
   'mayor',
+  'sniper',
   'lovers',
   'jester',
   'gambler',
@@ -248,6 +254,8 @@ export function sanitizeSettings(raw: GameSettings): GameSettings {
     chaosMode: Boolean(raw.chaosMode),
     ghostRevealEnabled:
       raw.ghostRevealEnabled !== undefined ? Boolean(raw.ghostRevealEnabled) : true,
+    ghostVoteEnabled:
+      raw.ghostVoteEnabled !== undefined ? Boolean(raw.ghostVoteEnabled) : true,
     narratorStyle:
       raw.narratorStyle === 'witty' || raw.narratorStyle === 'gulf'
         ? raw.narratorStyle
@@ -298,6 +306,7 @@ export function computeAutoBalancedSettings(current: GameSettings): GameSettings
     bodyguard: n >= 8,
     hunter: n >= 6,
     mayor: n >= 10,
+    sniper: n >= 8,
     lovers: false,
     godfather: n >= 7,
     spy: n >= 9,
@@ -439,6 +448,7 @@ export type NightStepKey =
   | 'muter'
   | 'spy'
   | 'serial_killer'
+  | 'sniper'
   | 'doctor'
   | 'bodyguard'
   | 'detective'
@@ -446,14 +456,59 @@ export type NightStepKey =
 
 /** Strict role ownership check for a given night step. */
 export function canPlayerPerformNightStep(
-  player: Pick<Player, 'alive' | 'role'> | undefined,
+  player: Pick<Player, 'alive' | 'role' | 'sniperShotUsed'> | undefined,
   step: NightStepKey | null
 ): boolean {
   if (!player || !player.alive || !step) return false;
   if (step === 'mafia') {
     return player.role === 'mafia' || player.role === 'godfather';
   }
+  if (step === 'sniper') {
+    return player.role === 'sniper' && !player.sniperShotUsed;
+  }
   return player.role === step;
+}
+
+/**
+ * Computes effective vote weight for a player.
+ * Mayor only gets 2x weight AFTER revealing their identity (once per game).
+ */
+export function getEffectiveVoteWeight(
+  player: Pick<Player, 'role' | 'mayorRevealed'> | undefined
+): number {
+  if (!player) return 1;
+  return player.role === 'mayor' && player.mayorRevealed ? 2 : 1;
+}
+
+/**
+ * Checks whether an eliminated player still has their one-time Ghost Vote available.
+ */
+export function canPlayerCastGhostVote(
+  player: Pick<Player, 'alive' | 'ghostVoteUsed'> | undefined,
+  settings: Pick<GameSettings, 'ghostVoteEnabled'>
+): boolean {
+  return Boolean(settings.ghostVoteEnabled && player && !player.alive && !player.ghostVoteUsed);
+}
+
+/**
+ * Dramatically reveals the Mayor's identity once per game so their vote counts as 2x.
+ */
+export function revealMayorIdentity(
+  players: Player[],
+  mayorId: string
+): { players: Player[]; revealed: boolean; timelineEvent?: string } {
+  const target = players.find((p) => p.id === mayorId && p.alive && p.role === 'mayor');
+  if (!target || target.mayorRevealed) {
+    return { players, revealed: false };
+  }
+  const next = players.map((p) =>
+    p.id === mayorId ? { ...p, mayorRevealed: true } : p
+  );
+  return {
+    players: next,
+    revealed: true,
+    timelineEvent: `كشف ${target.name} هويته كعمدة للمدينة — أصبح صوته يُحسب بصوتين`,
+  };
 }
 
 /**
@@ -535,14 +590,16 @@ export function buildPrivateRoleForPlayer(
 
 /**
  * Determines whether a player's role may be included in public snapshots.
- * Living players (including Spy) NEVER have their role exposed publicly.
+ * Living players (including Spy, Jester, Sniper, unrevealed Mayor) NEVER have their role exposed publicly,
+ * EXCEPT a Mayor who explicitly used their one-time reveal button.
  */
 export function getPublicRevealedRole(
-  player: Pick<Player, 'alive' | 'role'>,
+  player: Pick<Player, 'alive' | 'role' | 'mayorRevealed'>,
   isGameOver: boolean,
   revealEliminatedRole: boolean
 ): RoleId | undefined {
   if (isGameOver) return player.role;
+  if (player.role === 'mayor' && player.mayorRevealed) return 'mayor';
   if (!player.alive && revealEliminatedRole) return player.role;
   return undefined;
 }
@@ -675,6 +732,7 @@ export function resolveNightPhase(
     silencerTargetId,
     muterTargetId,
     serialKillerTargetId,
+    sniperTargetId,
   } = state.nightActions;
 
   const chaosEvent =
@@ -688,6 +746,7 @@ export function resolveNightPhase(
   const bodyguard = players.find((p) => p.role === 'bodyguard' && p.alive);
   const detective = players.find((p) => p.role === 'detective' && p.alive);
   const serialKiller = players.find((p) => p.role === 'serial_killer' && p.alive);
+  const sniper = players.find((p) => p.role === 'sniper' && p.alive && !p.sniperShotUsed);
   const silencedPlayer = silencerTargetId
     ? players.find((p) => p.id === silencerTargetId && p.alive)
     : undefined;
@@ -758,9 +817,11 @@ export function resolveNightPhase(
 
   const killedMap = new Map<
     string,
-    'night_kill' | 'serial_killer_kill' | 'bodyguard_sacrifice'
+    'night_kill' | 'serial_killer_kill' | 'bodyguard_sacrifice' | 'sniper_kill' | 'sniper_regret'
   >();
   let sacrificedBodyguardId: string | undefined;
+  let sniperKilledId: string | undefined;
+  let sniperRegretId: string | undefined;
   let savedCount = 0;
 
   for (const atk of attacks) {
@@ -807,6 +868,35 @@ export function resolveNightPhase(
     );
   }
 
+  // Sniper one-time bullet resolution
+  if (sniper && sniperTargetId && !isQuietNight) {
+    if (silencedPlayer?.id === sniper.id) {
+      timelineEvents.push(`حاول القنّاص ${sniper.name} إطلاق رصاصته لكن المُعطّل أوقفه`);
+    } else {
+      const target = players.find(
+        (p) => p.id === sniperTargetId && p.alive && p.id !== sniper.id
+      );
+      if (target) {
+        sniper.sniperShotUsed = true;
+        sniperKilledId = target.id;
+        if (!killedMap.has(target.id)) {
+          killedMap.set(target.id, 'sniper_kill');
+        }
+        if (isMafiaTeam(target.role)) {
+          timelineEvents.push(
+            `أطلق القنّاص ${sniper.name} رصاصته الوحيدة وأصاب ${target.name} (${ROLES[target.role].name}) بدقة`
+          );
+        } else {
+          sniperRegretId = sniper.id;
+          killedMap.set(sniper.id, 'sniper_regret');
+          timelineEvents.push(
+            `أخطأ القنّاص ${sniper.name} وأصاب ${target.name} البريء، فأُقصي القنّاص معه ندماً في نفس الليلة`
+          );
+        }
+      }
+    }
+  }
+
   const baseKilledIds = Array.from(killedMap.keys());
   const summaryLines: string[] = [];
 
@@ -820,6 +910,10 @@ export function resolveNightPhase(
     player.eliminatedReason = reason;
     if (reason === 'bodyguard_sacrifice') {
       summaryLines.push(`ضحّى ${player.name} بنفسه لحماية أحد اللاعبين`);
+    } else if (reason === 'sniper_regret') {
+      summaryLines.push(`خرج القنّاص ${player.name} ندماً بعد إصابة بريء في الظلام`);
+    } else if (reason === 'sniper_kill') {
+      summaryLines.push(`سقط ${player.name} برصاصة قنّاص في الظلام`);
     } else {
       summaryLines.push(`تم قتل ${player.name} خلال الليل`);
     }
@@ -865,6 +959,8 @@ export function resolveNightPhase(
     round: state.round,
     killedPlayerIds: allKilledIds,
     sacrificedBodyguardId,
+    sniperKilledId,
+    sniperRegretId,
     heartbrokenLoverIds,
     mutedPlayerId: mutedPlayer?.id,
     savedCount,
@@ -895,9 +991,33 @@ export function resolveDayVotes(
   const players = state.players.map((p) => ({ ...p }));
   const tally: Record<string, number> = {};
   let skipCount = 0;
+  const acceptedVotes: VoteRecord[] = [];
+  const ghostTimelineNotes: string[] = [];
 
   for (const v of votes) {
-    const w = v.weight || 1;
+    const voter = players.find((p) => p.id === v.voterId);
+    const isGhost = Boolean(v.isGhostVote || (voter && !voter.alive));
+    if (isGhost) {
+      if (!state.settings.ghostVoteEnabled || !voter || voter.alive || voter.ghostVoteUsed) {
+        continue;
+      }
+      voter.ghostVoteUsed = true;
+      const ghostRecord: VoteRecord = { ...v, weight: 1, isGhostVote: true };
+      acceptedVotes.push(ghostRecord);
+      if (!v.targetId) {
+        skipCount += 1;
+      } else {
+        tally[v.targetId] = (tally[v.targetId] ?? 0) + 1;
+        const target = players.find((p) => p.id === v.targetId);
+        if (target) {
+          ghostTimelineNotes.push(`استخدم الشبح ${voter.name} صوته الأخير ضد ${target.name}`);
+        }
+      }
+      continue;
+    }
+
+    const w = voter ? Math.max(1, v.weight || getEffectiveVoteWeight(voter)) : v.weight || 1;
+    acceptedVotes.push({ ...v, weight: w, isGhostVote: false });
     if (!v.targetId) {
       skipCount += w;
     } else {
@@ -1012,7 +1132,7 @@ export function resolveDayVotes(
 
   const outcome: DayVoteOutcome = {
     round: state.round,
-    votes,
+    votes: acceptedVotes,
     tally,
     skipCount,
     eliminatedPlayerId,
@@ -1022,7 +1142,7 @@ export function resolveDayVotes(
     runoffRequired,
     wasQuickVote,
     hunterRevengePending: pendingHunterId !== null,
-    timelineEvents,
+    timelineEvents: [...ghostTimelineNotes, ...timelineEvents],
   };
 
   return { players, outcome, winner, pendingHunterId };

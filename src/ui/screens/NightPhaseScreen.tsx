@@ -53,6 +53,7 @@ interface ModeratorStep {
     | 'silencer'
     | 'muter'
     | 'serial_killer'
+    | 'sniper'
     | 'doctor'
     | 'bodyguard'
     | 'detective'
@@ -188,6 +189,17 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         title: 'استيقاظ القاتل المتسلسل',
         script: ROLES.serial_killer.moderatorScript ?? '',
         actorNames: sk.name,
+      });
+    }
+    const sniper = alivePlayers.find((p) => p.role === 'sniper' && !p.sniperShotUsed);
+    if (sniper) {
+      steps.push({
+        id: 'sniper',
+        roleId: 'sniper',
+        title: 'استيقاظ القنّاص',
+        script: ROLES.sniper.moderatorScript ?? '',
+        actorNames: sniper.name,
+        optional: true,
       });
     }
     const doctor = alivePlayers.find((p) => p.role === 'doctor');
@@ -432,6 +444,8 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         ? alivePlayers.filter((p) => p.role !== 'bodyguard')
         : step.id === 'serial_killer'
         ? alivePlayers.filter((p) => p.role !== 'serial_killer')
+        : step.id === 'sniper'
+        ? alivePlayers.filter((p) => p.role !== 'sniper')
         : step.id === 'gambler'
         ? alivePlayers.filter((p) => p.role !== 'gambler')
         : alivePlayers;
@@ -447,6 +461,8 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         ? modActions.muterTargetId
         : step.id === 'serial_killer'
         ? modActions.serialKillerTargetId
+        : step.id === 'sniper'
+        ? modActions.sniperTargetId
         : step.id === 'doctor'
         ? modActions.doctorTargetId
         : step.id === 'bodyguard'
@@ -467,6 +483,11 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
         setModActions((prev) => ({ ...prev, muterTargetId: id }));
       } else if (step.id === 'serial_killer') {
         setModActions((prev) => ({ ...prev, serialKillerTargetId: id }));
+      } else if (step.id === 'sniper') {
+        setModActions((prev) => ({
+          ...prev,
+          sniperTargetId: prev.sniperTargetId === id ? undefined : id,
+        }));
       } else if (step.id === 'doctor') {
         setModActions((prev) => ({ ...prev, doctorTargetId: id }));
       } else if (step.id === 'bodyguard') {
@@ -1367,6 +1388,71 @@ export const NightPhaseScreen: React.FC<NightPhaseScreenProps> = ({
                     }
                   >
                     تأكيد القتل وتمرير الجهاز
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* Sniper */}
+            {currentPlayer.role === 'sniper' && (
+              <>
+                <div className="stack-xs">
+                  <h2 className="heading-lg">القنّاص — رصاصتك الوحيدة</h2>
+                  <p className="text-secondary" style={{ margin: 0 }}>
+                    {currentPlayer.sniperShotUsed
+                      ? 'لقد استخدمت رصاصتك الوحيدة مسبقاً في هذه الجولة'
+                      : 'إن أصبت مافيا يُقصى فوراً، وإن أصبت بريئاً تُقصى معه ندماً في نفس الليلة'}
+                  </p>
+                </div>
+
+                {!currentPlayer.sniperShotUsed && (
+                  <div className="stack-xs">
+                    {alivePlayers
+                      .filter((p) => p.id !== currentPlayer.id)
+                      .map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`player-row selectable ${
+                            singleTarget === p.id ? 'selected' : ''
+                          }`}
+                          onClick={() =>
+                            setSingleTarget((prev) => (prev === p.id ? null : p.id))
+                          }
+                        >
+                          <span className="player-name">
+                            <bdi>{p.name}</bdi>
+                          </span>
+                          {singleTarget === p.id && <CheckIcon size={18} />}
+                        </button>
+                      ))}
+                  </div>
+                )}
+
+                <div className="screen-footer stack-xs">
+                  {!currentPlayer.sniperShotUsed && singleTarget && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-full"
+                      onClick={() =>
+                        finishTurn({ sniperTargetId: singleTarget ?? undefined })
+                      }
+                    >
+                      إطلاق الرصاصة وتمرير الجهاز
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn ${
+                      !currentPlayer.sniperShotUsed && singleTarget
+                        ? 'btn-secondary'
+                        : 'btn-primary'
+                    } btn-full`}
+                    onClick={() => finishTurn({})}
+                  >
+                    {currentPlayer.sniperShotUsed
+                      ? 'متابعة وتمرير الجهاز'
+                      : 'الاحتفاظ بالرصاصة وتمرير الجهاز'}
                   </button>
                 </div>
               </>
