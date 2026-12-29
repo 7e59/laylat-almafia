@@ -2244,7 +2244,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
               // ignore
             }
             QRCode.toDataURL(msg.state.joinUrl, {
-              width: 240,
+              width: 420,
               margin: 1,
               color: { dark: '#0d0c0e', light: '#ffffff' },
             })
