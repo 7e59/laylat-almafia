@@ -1,4 +1,4 @@
-const CACHE_NAME = 'laylat-almafia-v2.4.16';
+const CACHE_NAME = 'laylat-almafia-v3.0.6';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
