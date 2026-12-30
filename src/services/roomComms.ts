@@ -259,6 +259,27 @@ const GENERIC_TV_NIGHT_LABELS: Record<NightRoleStepId, string> = {
 };
 
 /**
+ * Determines whether an incoming `PUBLIC_TV_STATE` / `FULL_TV_SYNC` packet should replace
+ * the current TV state. Strictly prioritizes higher `matchId` (even if `seq` resets)
+ * so new-round packets are NEVER dropped, while ignoring stale out-of-order packets.
+ */
+export function shouldAcceptTvState(
+  current: PublicTvState | null,
+  incoming: PublicTvState
+): boolean {
+  if (!current) return true;
+  const curMatch = current.matchId ?? 1;
+  const incMatch = incoming.matchId ?? 1;
+  if (incMatch > curMatch) return true;
+  if (incMatch < curMatch) return false;
+
+  if (typeof incoming.seq === 'number' && typeof current.seq === 'number') {
+    return incoming.seq >= current.seq;
+  }
+  return true;
+}
+
+/**
  * Builds a STRICTLY PUBLIC TV state packet (`PUBLIC_TV_STATE`).
  * Guarantees zero leakage of secret roles, night actions, mafia/ghost chat, or detective results
  * before `gameover`.

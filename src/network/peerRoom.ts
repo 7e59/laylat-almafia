@@ -28,6 +28,7 @@ export interface HostRoomController {
   roomCode: string;
   sendTo: (peerId: string, msg: HostToClientMsg) => void;
   broadcast: (msg: HostToClientMsg) => void;
+  broadcastTv: (msg: HostToClientMsg) => void;
   reconnect: () => void;
   destroy: () => void;
 }
@@ -44,6 +45,7 @@ export function createHostRoom(callbacks: {
   const baseTopic = `${TOPIC_PREFIX}/${roomCode}`;
   const c2hTopic = `${baseTopic}/c2h`;
   const broadcastTopic = `${baseTopic}/broadcast`;
+  const tvTopic = `${baseTopic}/tv`;
   let openedOnce = false;
   let hostDestroyed = false;
   let hostPingTimer: number | null = null;
@@ -133,6 +135,9 @@ export function createHostRoom(callbacks: {
     broadcast: (msg) => {
       client.publish(broadcastTopic, JSON.stringify(msg));
     },
+    broadcastTv: (msg) => {
+      client.publish(tvTopic, JSON.stringify(msg));
+    },
     reconnect: () => {
       client.forceReconnect();
     },
@@ -169,6 +174,7 @@ export function joinRoomAsTv(
   const baseTopic = `${TOPIC_PREFIX}/${cleanCode}`;
   const c2hTopic = `${baseTopic}/c2h`;
   const broadcastTopic = `${baseTopic}/broadcast`;
+  const tvTopic = `${baseTopic}/tv`;
   const myPeerId = randomClientId('tv');
   const myDirectTopic = `${baseTopic}/h2c/${myPeerId}`;
 
@@ -219,6 +225,7 @@ export function joinRoomAsTv(
     onConnect: () => {
       clearAllTimers();
       client.subscribe(broadcastTopic);
+      client.subscribe(tvTopic);
       client.subscribe(myDirectTopic);
       callbacks.onConnectionStateChange?.(true);
 
@@ -289,11 +296,13 @@ export function joinRoomAsTv(
           return;
         }
 
-        // Only forward TV-safe messages (audio sync & errors)
+        // Only forward TV-safe messages (audio sync, reactions, mayor reveal & errors)
         if (
           joined &&
           (parsed.type === 'NARRATOR_PLAY' ||
             parsed.type === 'NARRATOR_STOP' ||
+            parsed.type === 'TV_REACTION' ||
+            parsed.type === 'MAYOR_REVEALED_EVENT' ||
             parsed.type === 'error')
         ) {
           callbacks.onMessage(parsed);

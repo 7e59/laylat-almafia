@@ -123,6 +123,7 @@ import {
   resolveRoomHostName,
   saveHostRoomSnapshot,
   SequentialTvAudioQueue,
+  shouldAcceptTvState,
   shouldBroadcastNarratorAudio,
   shouldMuteHostLocalNarrator,
   shouldSendNarratorToTv,
@@ -475,6 +476,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
   const hostOverridePlayLocalRef = useRef(hostOverridePlayLocal);
   hostOverridePlayLocalRef.current = hostOverridePlayLocal;
   const [standaloneTvState, setStandaloneTvState] = useState<PublicTvState | null>(null);
+  const standaloneTvStateRef = useRef<PublicTvState | null>(null);
+  standaloneTvStateRef.current = standaloneTvState;
+  const standaloneTvIdRef = useRef<string | undefined>(undefined);
+  const lastTvSyncAtRef = useRef<number>(Date.now());
   const [standaloneTvMuted, setStandaloneTvMuted] = useState(false);
   const standaloneTvMutedRef = useRef(standaloneTvMuted);
   standaloneTvMutedRef.current = standaloneTvMuted;
@@ -961,6 +966,36 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     };
   }, [entryMode, Boolean(snapshot), connectionLost]);
 
+  // Self-Healing Auto-Sync for Standalone TV Display:
+  // Requests immediate TV_SYNC_REQUEST on network/tab return and pulses every 4.5s while in lobby or stale
+  useEffect(() => {
+    if (entryMode !== 'tv_active') return;
+    const sendSync = () => {
+      tvCtrlRef.current?.send({
+        type: 'TV_SYNC_REQUEST',
+        tvId: standaloneTvIdRef.current,
+      });
+    };
+    const handleTvResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      sendSync();
+    };
+    window.addEventListener('online', sendSync);
+    document.addEventListener('visibilitychange', handleTvResume);
+    const intervalId = window.setInterval(() => {
+      const st = standaloneTvStateRef.current;
+      const staleMs = Date.now() - lastTvSyncAtRef.current;
+      if (!st || st.stage === 'lobby' || staleMs >= 4500) {
+        sendSync();
+      }
+    }, 4500);
+    return () => {
+      window.removeEventListener('online', sendSync);
+      document.removeEventListener('visibilitychange', handleTvResume);
+      window.clearInterval(intervalId);
+    };
+  }, [entryMode]);
+
   const buildSnapshot = (): RoomPublicSnapshot => {
     const hs = hostStateRef.current;
     const isGameOver = hs.stage === 'game_over';
@@ -1110,10 +1145,15 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
     const snap = buildSnapshot();
     setSnapshot(snap);
     hostCtrlRef.current?.broadcast({ type: 'state', snapshot: snap });
+    const tvStatePacket = buildCurrentPublicTvState(snap);
+    // Always broadcast strictly-public TV state on dedicated /tv topic so TVs NEVER stall on lobby
+    hostCtrlRef.current?.broadcastTv({
+      type: 'PUBLIC_TV_STATE',
+      state: tvStatePacket,
+    });
     const hs = hostStateRef.current;
     const connectedTvs = hs.tvDisplays.filter((t) => t.connected);
     if (connectedTvs.length > 0) {
-      const tvStatePacket = buildCurrentPublicTvState(snap);
       for (const tv of connectedTvs) {
         hostCtrlRef.current?.sendTo(tv.peerId, {
           type: 'PUBLIC_TV_STATE',
@@ -2153,7 +2193,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           }
           return;
         }
-        if (msg.type === 'JOIN_AS_TV') {
+        if (msg.type === 'JOIN_AS_TV' || msg.type === 'TV_SYNC_REQUEST') {
           // Strictly isolated from hs.peers and hs.players — TV NEVER gets a role or vote!
           const existingTv = hs.tvDisplays.find(
             (t) => t.peerId === peerId || (msg.tvId && t.tvId === msg.tvId)
@@ -2245,8 +2285,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 ghostReveal: ghostRevealData,
               })
             );
-            ctrl.broadcast({ type: 'state', snapshot: snap });
-            persistHostState();
+            broadcastState();
             return;
           }
 
@@ -2281,8 +2320,7 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
           if (hs.publicChat.length > 0) {
             ctrl.sendTo(peerId, { type: 'chat_history', publicChat: hs.publicChat });
           }
-          ctrl.broadcast({ type: 'state', snapshot: snap });
-          persistHostState();
+          broadcastState();
           return;
         }
 
@@ -2626,7 +2664,11 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
         },
         onMessage: (msg: HostToClientMsg) => {
           if (msg.type === 'FULL_TV_SYNC' || msg.type === 'TV_JOINED') {
-            setStandaloneTvState(msg.state);
+            lastTvSyncAtRef.current = Date.now();
+            standaloneTvIdRef.current = msg.tvId;
+            setStandaloneTvState((prev) =>
+              shouldAcceptTvState(prev, msg.state) ? msg.state : prev
+            );
             setEntryMode('tv_active');
             try {
               sessionStorage.setItem(
@@ -2650,7 +2692,10 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
                 .catch(() => {});
             }
           } else if (msg.type === 'PUBLIC_TV_STATE') {
-            setStandaloneTvState(msg.state);
+            lastTvSyncAtRef.current = Date.now();
+            setStandaloneTvState((prev) =>
+              shouldAcceptTvState(prev, msg.state) ? msg.state : prev
+            );
             if (msg.state.stage === 'gameover') {
               playVictory();
             }
@@ -3223,6 +3268,12 @@ export const RoomScreen: React.FC<RoomScreenProps> = ({
             const next = !prev;
             if (next) stopNarrator();
             return next;
+          });
+        }}
+        onRequestSync={() => {
+          tvCtrlRef.current?.send({
+            type: 'TV_SYNC_REQUEST',
+            tvId: standaloneTvIdRef.current,
           });
         }}
         connectionLost={connectionLost}

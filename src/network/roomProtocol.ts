@@ -213,6 +213,7 @@ export interface RoomPublicSnapshot {
 export type ClientToHostMsg =
   | { type: 'join'; name: string; reconnectPlayerId?: string; profileId?: string; avatarId?: string }
   | { type: 'JOIN_AS_TV'; tvId?: string }
+  | { type: 'TV_SYNC_REQUEST'; tvId?: string }
   | { type: 'NARRATOR_ENDED'; clipId?: string; requestId?: string }
   | { type: 'select_avatar'; avatarId: string }
   | { type: 'mayor_reveal' }

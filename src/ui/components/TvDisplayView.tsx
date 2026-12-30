@@ -42,6 +42,7 @@ interface TvDisplayViewProps {
   isStandaloneTv?: boolean;
   tvMuted?: boolean;
   onToggleTvMute?: () => void;
+  onRequestSync?: () => void;
   connectionLost?: boolean;
   onCloseTvMode: () => void;
 }
@@ -66,6 +67,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   isStandaloneTv = false,
   tvMuted = false,
   onToggleTvMute,
+  onRequestSync,
   connectionLost = false,
   onCloseTvMode,
 }) => {
@@ -311,6 +313,23 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
             <MoonIcon size={16} />
             <span>{ambienceOn ? 'الأجواء: مفعّلة' : 'الأجواء: صامتة'}</span>
           </button>
+          {isStandaloneTv && onRequestSync && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{
+                minHeight: 52,
+                paddingInline: 16,
+                fontSize: 'clamp(0.9rem, 1.15vw, 1.2rem)',
+                borderColor: 'var(--border-subtle)',
+              }}
+              onClick={onRequestSync}
+              aria-label="مزامنة شاشة العرض الآن"
+              title="تحديث ومزامنة حالة الغرفة فوراً"
+            >
+              <span>مزامنة</span>
+            </button>
+          )}
           {isStandaloneTv && onToggleTvMute && (
             <button
               type="button"

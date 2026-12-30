@@ -2228,4 +2228,84 @@ describe('محرك لعبة ليلة المافيا (15 دوراً + قواني�
       expect(['m1', 'm2']).not.toContain(muterPick[0]);
     }
   });
+
+  it('مزامنة شاشة التلفزيون (v3.0.7): انتقال فوري من اللوبي للعب، أولوية matchId حتى عند تصفير seq، واستعادة ذاتية عبر TV_SYNC_REQUEST بدون تسريب أدوار', async () => {
+    const { buildPublicTvState, shouldAcceptTvState } = await import('../services/roomComms');
+
+    const baseSnap = {
+      roomCode: '4242',
+      hostId: 'p_1',
+      playMode: 'in_person' as const,
+      nightStepTimeoutSec: 30,
+      nightStepEndsAt: null,
+      round: 1,
+      settings: createDefaultSettings(),
+      players: [
+        { id: 'p_1', seatNumber: 1, name: 'حمود', alive: true, isHost: true, connected: true },
+        { id: 'p_2', seatNumber: 2, name: 'سارة', alive: true, isHost: false, connected: true },
+        { id: 'p_3', seatNumber: 3, name: 'خالد', alive: true, isHost: false, connected: true },
+        { id: 'p_4', seatNumber: 4, name: 'دانه', alive: true, isHost: false, connected: true },
+      ],
+      activeNightStep: null,
+      narratorCaption: '',
+      discussionEndsAt: null,
+      defenseTimer: null,
+      activeChaosEvent: null,
+      lastDoctorTargetId: null,
+      lastMutedTargetId: null,
+      mutedPlayerIdToday: null,
+      runoffCandidateIds: null,
+      lastNightOutcome: null,
+      lastVoteOutcome: null,
+      pendingHunterId: null,
+      votedPlayerIds: [],
+      readyPlayerIds: [],
+      history: [{ round: 1, events: ['أقصت المافيا سارة'] }],
+      winner: null,
+    };
+
+    // 1. TV starts in lobby (matchId 1, seq 3)
+    const tvLobby = buildPublicTvState({
+      snapshot: { ...baseSnap, matchId: 1, seq: 3, stage: 'lobby' },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4242',
+    });
+    expect(tvLobby.stage).toBe('lobby');
+    expect(shouldAcceptTvState(null, tvLobby)).toBe(true);
+
+    // 2. Host starts Round 1 -> role_reveal (matchId 1, seq 4) immediately leaves lobby
+    const tvRoleReveal = buildPublicTvState({
+      snapshot: { ...baseSnap, matchId: 1, seq: 4, stage: 'role_reveal', readyPlayerIds: ['p_1'] },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4242',
+    });
+    expect(shouldAcceptTvState(tvLobby, tvRoleReveal)).toBe(true);
+    expect(tvRoleReveal.stage).toBe('role_reveal');
+    expect(tvRoleReveal.readyCount).toBe(1);
+    expect(tvRoleReveal.players.every((p) => p.revealedRole === undefined)).toBe(true);
+    expect(tvRoleReveal.gameTimeline).toBeUndefined();
+
+    // 3. Stale out-of-order lobby packet (matchId 1, seq 2) is rejected
+    const staleLobby = buildPublicTvState({
+      snapshot: { ...baseSnap, matchId: 1, seq: 2, stage: 'lobby' },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4242',
+    });
+    expect(shouldAcceptTvState(tvRoleReveal, staleLobby)).toBe(false);
+
+    // 4. Missed start-game recovery via TV_SYNC_REQUEST -> FULL_TV_SYNC jumps TV straight from lobby to night
+    const tvNightSync = buildPublicTvState({
+      snapshot: { ...baseSnap, matchId: 1, seq: 8, stage: 'night', activeNightStep: 'mafia' },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4242',
+    });
+    expect(shouldAcceptTvState(tvLobby, tvNightSync)).toBe(true);
+    expect(tvNightSync.stage).toBe('night');
+    expect(tvNightSync.nightLabel).toContain('المافيا');
+    expect(tvNightSync.gameTimeline).toBeUndefined();
+
+    // 5. Round 2 starts with higher matchId = 2 and RESET seq = 1 -> MUST be accepted immediately!
+    const tvRound2 = buildPublicTvState({
+      snapshot: { ...baseSnap, matchId: 2, seq: 1, stage: 'role_reveal' },
+      joinUrl: 'https://7e59.github.io/laylat-almafia/?room=4242',
+    });
+    expect(shouldAcceptTvState(tvNightSync, tvRound2)).toBe(true);
+    expect(shouldAcceptTvState(tvRound2, tvNightSync)).toBe(false);
+  });
 });
